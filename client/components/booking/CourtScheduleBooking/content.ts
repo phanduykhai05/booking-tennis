@@ -32,6 +32,7 @@ export const courtScheduleContent: CourtScheduleContent = {
   retryLabel: "Thử lại",
   scrollLabel: "Kéo để xem thêm khung giờ",
   selectedSummary: "khung giờ đã chọn",
+  pastLabel: "Đã qua",
   slotStatusLabels: {
     available: "Trống",
     booked: "Đã đặt",

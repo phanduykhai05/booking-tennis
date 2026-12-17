@@ -1,6 +1,7 @@
 import {
   ArgumentsHost,
   Catch,
+  BadRequestException,
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,7 +9,7 @@ import { BaseExceptionFilter } from '@nestjs/core';
 
 import { Prisma } from '../../generated/prisma/client';
 
-/** Lỗi ràng buộc của DB trả về 409/404 có thông điệp, thay vì 500 "Internal server error". */
+/** Lỗi ràng buộc của DB trả về 409/404/400 có thông điệp, thay vì 500 "Internal server error". */
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaErrorFilter extends BaseExceptionFilter {
   catch(error: Prisma.PrismaClientKnownRequestError, host: ArgumentsHost) {
@@ -26,6 +27,11 @@ function toHttpException(error: Prisma.PrismaClientKnownRequestError) {
 
   if (error.code === 'P2002') {
     return new ConflictException('Dữ liệu bị trùng với bản ghi đã có');
+  }
+
+  // Khoá ngoại trỏ tới bản ghi không tồn tại (cơ sở/sân đã bị xoá hoặc id sai): lỗi dữ liệu gửi lên, không phải lỗi server.
+  if (error.code === 'P2003') {
+    return new BadRequestException('Dữ liệu tham chiếu không tồn tại');
   }
 
   if (error.code === 'P2025') {

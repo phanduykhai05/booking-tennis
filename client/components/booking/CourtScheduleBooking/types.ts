@@ -88,6 +88,8 @@ export type CourtScheduleContent = {
   retryLabel: string;
   scrollLabel: string;
   selectedSummary: string;
+  /** Nhãn đọc cho ô còn trống nhưng đã qua giờ. */
+  pastLabel: string;
   slotStatusLabels: Record<SlotStatus, string>;
   timeColumnLabel: string;
   title: string;

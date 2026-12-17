@@ -1,27 +1,29 @@
 import { Check } from "lucide-react";
 
 import { scheduleLayout } from "@/components/booking/CourtScheduleBooking/components/scheduleLayout";
-import { selectedSlotColor, slotStatusColor } from "@/components/booking/CourtScheduleBooking/components/slotStatusStyles";
+import { pastSlotColor, selectedSlotColor, slotStatusColor } from "@/components/booking/CourtScheduleBooking/components/slotStatusStyles";
 import type { SlotStatus } from "@/components/booking/CourtScheduleBooking/types";
 import Touch from "@/components/ui/Pressable";
 
 type ScheduleSlotCellProps = {
+  isPast: boolean;
   isSelected: boolean;
   label: string;
   onSelect: () => void;
   status: SlotStatus;
 };
 
-export default function ScheduleSlotCell({ isSelected, label, onSelect, status }: ScheduleSlotCellProps) {
+export default function ScheduleSlotCell({ isPast, isSelected, label, onSelect, status }: ScheduleSlotCellProps) {
   return (
     <Touch
       accessibilityLabel={label}
       aria-pressed={isSelected}
       className="h-full shrink-0 items-center justify-center border-r border-[#e2ebe6]"
-      disabled={status !== "available"}
+      disabled={status !== "available" || isPast}
       onPress={onSelect}
       style={{
-        backgroundColor: isSelected ? selectedSlotColor : slotStatusColor[status],
+        // Ô đã qua giờ: xám nhạt như ô khoá để không ai bấm rồi mới bị báo lỗi.
+        backgroundColor: isSelected ? selectedSlotColor : isPast ? pastSlotColor : slotStatusColor[status],
         width: scheduleLayout.slotWidth,
       }}
     >

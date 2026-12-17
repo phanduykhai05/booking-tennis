@@ -1,5 +1,5 @@
 import { CircleX } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
 import AuthLayout from "@/components/auth/AuthLayout";
@@ -16,6 +16,8 @@ import { forgotPassword, resetPassword } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/http";
 
 const minPasswordLength = 6;
+/** Khớp với khoảng chờ xin mã của server (60s): xin sớm hơn thì server im lặng bỏ qua, người dùng tưởng đã gửi. */
+const resendCooldownSeconds = 60;
 
 export default function ForgotPassword() {
   const navigate = useNavigate();
@@ -33,6 +35,15 @@ export default function ForgotPassword() {
   const [isSubmitting, setSubmitting] = useState(false);
   const isEmailLookup = method === "email";
   const isResetStep = Boolean(account);
+  const [secondsUntilResend, setSecondsUntilResend] = useState(0);
+
+  // setState nằm trong callback của timeout nên effect không cập nhật state ngay trong thân hàm.
+  useEffect(() => {
+    if (secondsUntilResend <= 0) return;
+
+    const timer = setTimeout(() => setSecondsUntilResend((seconds) => seconds - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [secondsUntilResend]);
 
   const selectMethod = (nextMethod: AccountLookupMethod) => {
     setMethod(nextMethod);
@@ -63,6 +74,7 @@ export default function ForgotPassword() {
       setSentCode(result.code ?? "");
       setExpiresInMinutes(result.expiresInMinutes);
       setAccount(lookupAccount);
+      setSecondsUntilResend(resendCooldownSeconds);
     } catch (error) {
       setErrorMessage(error instanceof ApiError ? error.message : forgotPasswordContent.errorMessage);
     } finally {
@@ -197,8 +209,12 @@ export default function ForgotPassword() {
 
           {isResetStep ? (
             <div className="flex-row justify-between">
-              <Touch disabled={isSubmitting} onPress={() => void requestCode()}>
-                <span className="text-[14px] font-semibold text-[#007b49] underline">{forgotPasswordContent.resendLabel}</span>
+              <Touch disabled={isSubmitting || secondsUntilResend > 0} onPress={() => void requestCode()}>
+                <span
+                  className={`text-[14px] font-semibold ${secondsUntilResend > 0 ? "text-[#8a918e]" : "text-[#007b49] underline"}`}
+                >
+                  {secondsUntilResend > 0 ? forgotPasswordContent.resendWait(secondsUntilResend) : forgotPasswordContent.resendLabel}
+                </span>
               </Touch>
               <Touch disabled={isSubmitting} onPress={backToLookup}>
                 <span className="text-[14px] font-semibold text-[#68716d] underline">{forgotPasswordContent.backToLookup}</span>
