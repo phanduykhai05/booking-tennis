@@ -9,6 +9,7 @@ import {
 import {
   appTimezoneOffsetMinutes,
   formatMinutes,
+  hasEnded,
   todayInAppTimezone,
   toDateString,
   toDbDate,
@@ -161,12 +162,17 @@ export class VenuesService {
 
     if (!venue) throw new NotFoundException('Không tìm thấy sân');
 
+    // Truy vấn chỉ lọc theo ngày; sự kiện hôm nay đã kết thúc trước giờ hiện tại thì bỏ nốt ở đây.
+    const events = venue.events.filter(
+      (event) => !hasEnded(toDateString(event.eventDate), event.endMinute),
+    );
+
     // Vé chờ trả cũng giữ chỗ, nên số còn lại phải trừ cả chúng — giống lúc mua vé.
     const held = await this.prisma.eventTicket.groupBy({
       _sum: { quantity: true },
       by: ['eventId'],
       where: {
-        eventId: { in: venue.events.map((event) => event.id) },
+        eventId: { in: events.map((event) => event.id) },
         status: 'PENDING',
       },
     });
@@ -188,7 +194,7 @@ export class VenuesService {
       })),
       cover: venue.coverKey,
       directionsHref: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venue.address)}`,
-      events: venue.events.map((event) => {
+      events: events.map((event) => {
         const startsAt = toInstant(event.eventDate, event.startMinute);
         const endsAt = toInstant(event.eventDate, event.endMinute);
         const isLive = now >= startsAt.getTime() && now < endsAt.getTime();

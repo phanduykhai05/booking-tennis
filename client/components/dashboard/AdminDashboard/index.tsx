@@ -14,6 +14,7 @@ import TrendPanel from "@/components/dashboard/AdminDashboard/components/TrendPa
 import { dashboardContent } from "@/components/dashboard/AdminDashboard/content";
 import MetricGrid from "@/components/ui/MetricGrid";
 import Tag from "@/components/ui/Tag";
+import { formatDayMonthYear, todayInAppTimezone } from "@/lib/date";
 import { formatCurrency } from "@/lib/format";
 import { useWindowDimensions } from "@/lib/useWindowDimensions";
 
@@ -45,6 +46,8 @@ export default function AdminDashboard() {
   const data = useAdminData();
   const { width } = useWindowDimensions();
   const isWide = width >= 1100;
+  const today = todayInAppTimezone();
+  const todayLabel = formatDayMonthYear(today);
 
   const venue = data.venues[0];
   const activeCourts = data.courts.filter((court) => court.status === "available");
@@ -69,7 +72,7 @@ export default function AdminDashboard() {
       ? Math.round(
           activeCourts.reduce(
             (total, court) =>
-              total + getCourtUtilization(court, data.bookings, dashboardContent.date, venue.openingMinute, venue.closingMinute),
+              total + getCourtUtilization(court, data.bookings, today, venue.openingMinute, venue.closingMinute),
             0,
           ) / activeCourts.length,
         )
@@ -119,7 +122,7 @@ export default function AdminDashboard() {
           value={`${activeCustomers.length}`}
         />
         <MetricCard
-          change={`Trong ngày ${dashboardContent.dateLabel}`}
+          change={`Trong ngày ${todayLabel}`}
           icon={<Percent color={metricIconColor.emerald} size={20} />}
           label="Tỷ lệ sử dụng sân"
           value={`${averageUtilization}%`}
@@ -159,8 +162,8 @@ export default function AdminDashboard() {
             <CourtUtilizationPanel
               bookings={data.bookings}
               courts={activeCourts}
-              date={dashboardContent.date}
-              dateLabel={dashboardContent.dateLabel}
+              date={today}
+              dateLabel={todayLabel}
               venue={venue}
             />
           </div>

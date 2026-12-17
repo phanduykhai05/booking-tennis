@@ -5,9 +5,11 @@ import { useNavigate } from "react-router";
 import BookingHistoryCard from "@/components/booking/BookingHistory/components/BookingHistoryCard";
 import DateFilter from "@/components/booking/BookingHistory/components/DateFilter";
 import { bookingHistoryContent } from "@/components/booking/BookingHistory/content";
+import Button from "@/components/ui/Button";
 import { ErrorMessage, LoadingState } from "@/components/ui/Feedback";
 import Touch from "@/components/ui/Pressable";
 import Screen from "@/components/ui/Screen";
+import Sheet from "@/components/ui/Sheet";
 import { cancelBooking, getMyBookings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/http";
 import { useSession } from "@/lib/api/session";
@@ -23,6 +25,8 @@ export default function BookingHistory({ embedded = false }: BookingHistoryProps
   const [isFetching, setIsFetching] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
   const [cancellingId, setCancellingId] = useState("");
+  /** Lịch đang chờ người dùng xác nhận huỷ; huỷ là thao tác không hoàn tác được nên luôn hỏi lại. */
+  const [confirmingId, setConfirmingId] = useState("");
   const [selectedDate, setSelectedDate] = useState("all");
 
   // setState nằm trong callback của promise để effect không cập nhật state ngay trong thân hàm.
@@ -63,8 +67,12 @@ export default function BookingHistory({ embedded = false }: BookingHistoryProps
       setErrorMessage(error instanceof ApiError ? error.message : "Không huỷ được lịch");
     } finally {
       setCancellingId("");
+      setConfirmingId("");
     }
   };
+
+  const confirming = bookings.find((item) => item.id === confirmingId);
+  const hasPaid = confirming?.paymentStatus === "paid" || confirming?.paymentStatus === "partial";
 
   const dates = [...new Set(bookings.map((booking) => booking.date))];
   const visibleBookings = selectedDate === "all" ? bookings : bookings.filter((booking) => booking.date === selectedDate);
@@ -113,13 +121,40 @@ export default function BookingHistory({ embedded = false }: BookingHistoryProps
                   booking={booking}
                   isCancelling={cancellingId === booking.id}
                   key={booking.id}
-                  onCancel={(id) => void cancel(id)}
+                  onCancel={setConfirmingId}
                 />
               ))}
             </div>
           </div>
         )}
       </div>
+
+      <Sheet
+        closeLabel={bookingHistoryContent.cancelConfirm.keep}
+        footer={
+          <div className="gap-2">
+            <Button
+              fullWidth
+              isLoading={cancellingId !== ""}
+              label={bookingHistoryContent.cancelLabel}
+              onPress={() => void cancel(confirmingId)}
+              tone="danger"
+            />
+            <Button fullWidth label={bookingHistoryContent.cancelConfirm.keep} onPress={() => setConfirmingId("")} tone="outline" />
+          </div>
+        }
+        isOpen={confirming !== undefined}
+        onClose={() => setConfirmingId("")}
+        title={bookingHistoryContent.cancelConfirm.title}
+      >
+        <div className="gap-2">
+          <span className="text-[14px] text-[#49544f]">
+            {confirming ? `${confirming.venueName} · ${confirming.courtName} · ${confirming.timeStart} - ${confirming.timeEnd}` : ""}
+          </span>
+          <span className="text-[14px] text-[#172720]">{bookingHistoryContent.cancelConfirm.question}</span>
+          {hasPaid ? <ErrorMessage text={bookingHistoryContent.cancelConfirm.paidWarning} /> : null}
+        </div>
+      </Sheet>
     </Screen>
   );
 }

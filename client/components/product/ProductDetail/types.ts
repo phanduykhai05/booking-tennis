@@ -15,6 +15,8 @@ export type BookingEvent = {
 export type CheckoutLabels = {
   addPhone: string;
   cancel: string;
+  /** Thông báo sau khi giữ vé trả tại quầy: vé chỉ được chốt khi quầy thu tiền. */
+  cashHeld: (quantity: number) => string;
   confirm: string;
   event: string;
   phone: string;

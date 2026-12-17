@@ -3,6 +3,13 @@ import type { ApiBooking } from "@/lib/api/types";
 
 export const bookingHistoryContent = {
   allDates: "Xem tất cả",
+  cancelConfirm: {
+    keep: "Giữ lịch",
+    paidWarning:
+      "Lịch này đã thanh toán. Huỷ lịch sẽ không tự hoàn tiền — vui lòng liên hệ quầy để được hoàn lại.",
+    question: "Bạn chắc chắn muốn huỷ lịch này? Khung giờ sẽ được nhả cho người khác.",
+    title: "Huỷ lịch đặt?",
+  },
   cancelLabel: "Huỷ lịch",
   cancelledLabel: "Đã huỷ",
   codeLabel: "Mã",

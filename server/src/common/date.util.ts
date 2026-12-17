@@ -57,6 +57,14 @@ export function nowMinuteInAppTimezone(): number {
   return get('hour') * 60 + get('minute');
 }
 
+/** Khung giờ kết thúc vào ngày `date` (YYYY-MM-DD) lúc `endMinute` đã trôi qua theo giờ Việt Nam chưa. */
+export function hasEnded(date: string, endMinute: number): boolean {
+  const today = todayInAppTimezone();
+  return (
+    date < today || (date === today && endMinute <= nowMinuteInAppTimezone())
+  );
+}
+
 export function formatMinutes(minute: number): string {
   const hours = Math.floor(minute / 60);
   const minutes = minute % 60;

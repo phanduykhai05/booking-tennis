@@ -13,6 +13,7 @@ export const productDetailContent: ProductDetailContent = {
   checkout: {
     addPhone: "Thêm số điện thoại này vào tài khoản của tôi",
     cancel: "Huỷ",
+    cashHeld: (quantity) => `Đã giữ ${quantity} vé. Vui lòng thanh toán tại quầy để hoàn tất.`,
     confirm: "Xác nhận thanh toán",
     event: "Sự kiện",
     phone: "Số điện thoại",

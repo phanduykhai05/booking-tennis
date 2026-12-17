@@ -18,7 +18,7 @@ import {
 } from '../../common/api-mapping';
 import type { AuthUser } from '../../common/auth/auth.decorators';
 import { CurrentUser } from '../../common/auth/auth.decorators';
-import { formatMinutes, toDateString } from '../../common/date.util';
+import { formatMinutes, hasEnded, toDateString } from '../../common/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { randomCode } from '../../common/random-code';
 import { AuthService } from '../auth/auth.service';
@@ -136,6 +136,13 @@ export class AccountController {
     });
 
     if (!event) throw new NotFoundException('Không tìm thấy sự kiện');
+
+    if (hasEnded(toDateString(event.eventDate), event.endMinute)) {
+      return {
+        error: 'Sự kiện này đã kết thúc, không thể mua vé',
+        success: false,
+      };
+    }
 
     const isSepay = dto.paymentMethod === 'sepay';
 

@@ -11,6 +11,7 @@ import ProductHero from "@/components/product/ProductDetail/components/ProductHe
 import { productDetailContent } from "@/components/product/ProductDetail/content";
 import type { BookingDateItem, BookingEvent, ProductDetailData } from "@/components/product/ProductDetail/types";
 import Screen from "@/components/ui/Screen";
+import { useToast } from "@/components/ui/Toast";
 import { buyEventTicket } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/http";
 import { useSession } from "@/lib/api/session";
@@ -27,6 +28,7 @@ type CheckoutSelection = { event: BookingEvent; quantity: number };
 export default function ProductDetail({ bookingDates, onPaid, product }: ProductDetailProps) {
   const navigate = useNavigate();
   const { session, token } = useSession();
+  const { success } = useToast();
   const [checkout, setCheckout] = useState<CheckoutSelection | null>(null);
   const [sepayCheckout, setSepayCheckout] = useState<ApiSepayCheckout | null>(null);
   /** Sự kiện của QR đang mở, và có id ở đây nghĩa là tiền đã vào nhưng sheet còn đang mở. */
@@ -68,7 +70,9 @@ export default function ProductDetail({ bookingDates, onPaid, product }: Product
         return;
       }
 
-      setPaidEventIds((eventIds) => [...new Set([...eventIds, checkout.event.id])]);
+      // Trả tại quầy: vé mới được giữ chỗ (chờ thu tiền) chứ chưa phải đã thanh toán, nên chỉ báo
+      // đã giữ vé. Không đánh dấu "Đã thanh toán" như trước.
+      success(productDetailContent.checkout.cashHeld(checkout.quantity));
       onPaid();
     } catch (error) {
       setErrorMessage(error instanceof ApiError ? error.message : "Không mua được vé");
