@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -9,6 +8,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module';
+import { validationPipe } from './common/validation-pipe';
 
 /**
  * Ở production, bản web (Expo export) được phục vụ cùng origin với API nên không cần
@@ -44,13 +44,7 @@ async function bootstrap() {
       config.get<string>('CORS_ORIGIN') ?? 'http://localhost:8081'
     ).split(','),
   });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      forbidNonWhitelisted: true,
-      transform: true,
-      whitelist: true,
-    }),
-  );
+  app.useGlobalPipes(validationPipe);
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('TennisHub API')

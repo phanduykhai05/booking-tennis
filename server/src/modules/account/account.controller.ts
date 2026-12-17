@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import {
@@ -11,9 +20,13 @@ import type { AuthUser } from '../../common/auth/auth.decorators';
 import { CurrentUser } from '../../common/auth/auth.decorators';
 import { formatMinutes, toDateString } from '../../common/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { randomCode } from '../../common/random-code';
 import { AuthService } from '../auth/auth.service';
 import { PaymentsService } from '../payments/payments.service';
 import { BuyTicketDto, UpdateProfileDto } from './dto/account.dto';
+
+/** Số vé chưa huỷ tối đa một tài khoản giữ cho một sự kiện, để một người không ôm hết chỗ. */
+const maxTicketsPerUser = 10;
 
 @ApiBearerAuth()
 @ApiTags('account')
@@ -37,6 +50,16 @@ export class AccountController {
     @CurrentUser() user: AuthUser,
     @Body() dto: UpdateProfileDto,
   ) {
+    if (dto.email) {
+      const owner = await this.prisma.user.findUnique({
+        where: { email: dto.email },
+      });
+
+      if (owner && owner.id !== user.id) {
+        throw new ConflictException('Email này đã được tài khoản khác sử dụng');
+      }
+    }
+
     const updated = await this.prisma.user.update({
       data: {
         birthYear: dto.birthYear,
@@ -107,26 +130,12 @@ export class AccountController {
     // Nhả trước các vé giữ chỗ đã quá hạn QR, nếu không chỗ trống sẽ bị đếm thiếu.
     await this.paymentsService.expireStalePayments();
 
-    const event = await this.prisma.venueEvent.findUniqueOrThrow({
+    const event = await this.prisma.venueEvent.findUnique({
       include: { venue: true },
       where: { id: eventId },
     });
 
-    // soldCount chỉ đếm vé đã trả tiền; vé đang chờ chuyển khoản vẫn phải giữ chỗ tạm.
-    const heldSeats = await this.prisma.eventTicket.aggregate({
-      _sum: { quantity: true },
-      where: { eventId, status: 'PENDING' },
-    });
-
-    const remaining =
-      event.capacity - event.soldCount - (heldSeats._sum.quantity ?? 0);
-
-    if (dto.quantity > remaining) {
-      return {
-        error: `Chỉ còn ${Math.max(remaining, 0)} vé cho sự kiện này`,
-        success: false,
-      };
-    }
+    if (!event) throw new NotFoundException('Không tìm thấy sự kiện');
 
     const isSepay = dto.paymentMethod === 'sepay';
 
@@ -140,37 +149,83 @@ export class AccountController {
       };
     }
 
-    const ticket = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.eventTicket.create({
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Khoá dòng sự kiện tới hết transaction: hai người mua cùng lúc phải đếm chỗ lần lượt,
+      // nếu không cả hai cùng thấy còn chỗ và bán quá sức chứa.
+      await tx.$queryRaw`SELECT id FROM "VenueEvent" WHERE id = ${eventId} FOR UPDATE`;
+
+      const { capacity, soldCount } = await tx.venueEvent.findUniqueOrThrow({
+        where: { id: eventId },
+      });
+
+      // soldCount chỉ đếm vé đã trả tiền; vé đang chờ trả vẫn phải giữ chỗ tạm.
+      const [held, mine] = await Promise.all([
+        tx.eventTicket.aggregate({
+          _sum: { quantity: true },
+          where: { eventId, status: 'PENDING' },
+        }),
+        tx.eventTicket.aggregate({
+          _sum: { quantity: true },
+          where: { eventId, status: { not: 'CANCELLED' }, userId: user.id },
+        }),
+      ]);
+
+      const remaining = capacity - soldCount - (held._sum.quantity ?? 0);
+
+      if (dto.quantity > remaining) {
+        return {
+          error: `Chỉ còn ${Math.max(remaining, 0)} vé cho sự kiện này`,
+        };
+      }
+
+      const owned = mine._sum.quantity ?? 0;
+      if (owned + dto.quantity > maxTicketsPerUser) {
+        return {
+          error: `Mỗi tài khoản giữ tối đa ${maxTicketsPerUser} vé cho một sự kiện (bạn đang có ${owned} vé)`,
+        };
+      }
+
+      // Cả hai cách trả đều chờ tiền mới chốt vé: SePay đợi webhook, trả tại quầy đợi admin
+      // đánh dấu đã thu. Trước đây vé trả tại quầy được tính PAID ngay dù chưa thu đồng nào.
+      const ticket = await tx.eventTicket.create({
         data: {
           eventId,
           phone: dto.phone,
           quantity: dto.quantity,
-          status: isSepay ? 'PENDING' : 'PAID',
+          status: 'PENDING',
           totalPrice: event.price * dto.quantity,
           userId: user.id,
         },
       });
 
-      // Trả tại quầy thì ghi nhận bán ngay; SePay đợi webhook báo tiền vào mới cộng.
       if (!isSepay) {
-        await tx.venueEvent.update({
-          data: { soldCount: { increment: dto.quantity } },
-          where: { id: eventId },
+        await tx.payment.create({
+          data: {
+            amount: ticket.totalPrice,
+            method: 'CASH',
+            status: 'UNPAID',
+            ticketId: ticket.id,
+            transactionCode: `PAYTK${randomCode(10)}`,
+            userId: user.id,
+          },
         });
 
         await tx.notification.create({
           data: {
             kind: 'BOOKING',
-            message: `Bạn đã mua ${dto.quantity} vé sự kiện ${event.title} tại ${event.venue.name}.`,
-            title: 'Mua vé thành công',
+            message: `Bạn đã giữ ${dto.quantity} vé sự kiện ${event.title} tại ${event.venue.name}. Vui lòng thanh toán tại quầy.`,
+            title: 'Giữ vé thành công',
             userId: user.id,
           },
         });
       }
 
-      return created;
+      return { ticket };
     });
+
+    if (!result.ticket) return { error: result.error, success: false };
+
+    const { ticket } = result;
 
     const checkout = isSepay
       ? await this.paymentsService.createSepayCheckout(user.id, {

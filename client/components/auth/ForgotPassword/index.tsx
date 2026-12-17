@@ -23,7 +23,8 @@ export default function ForgotPassword() {
   const [method, setMethod] = useState<AccountLookupMethod>("email");
   const [value, setValue] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
-  const [sentCode, setSentCode] = useState("");
+  /** Nơi server báo đã gửi mã. Mã không bao giờ trả về client. */
+  const [sentTo, setSentTo] = useState("");
   const [expiresInMinutes, setExpiresInMinutes] = useState(0);
   /** Tài khoản đã được server xác nhận ở bước tìm kiếm; gửi kèm khi đặt lại mật khẩu. */
   const [account, setAccount] = useState("");
@@ -38,7 +39,7 @@ export default function ForgotPassword() {
   const selectMethod = (nextMethod: AccountLookupMethod) => {
     setMethod(nextMethod);
     setValue("");
-    setSentCode("");
+    setSentTo("");
     setErrorMessage("");
   };
 
@@ -47,7 +48,7 @@ export default function ForgotPassword() {
     setCode("");
     setPassword("");
     setConfirmPassword("");
-    setSentCode("");
+    setSentTo("");
     setErrorMessage("");
     setSuccessMessage("");
   };
@@ -55,13 +56,13 @@ export default function ForgotPassword() {
   const requestCode = async () => {
     setSubmitting(true);
     setErrorMessage("");
-    setSentCode("");
+    setSentTo("");
 
     const lookupAccount = isEmailLookup ? value.trim() : value.replace(/\D/g, "");
 
     try {
       const result = await forgotPassword(isEmailLookup ? { email: lookupAccount } : { phone: lookupAccount });
-      setSentCode(result.code);
+      setSentTo(result.sentTo);
       setExpiresInMinutes(result.expiresInMinutes);
       setAccount(lookupAccount);
     } catch (error) {
@@ -181,9 +182,9 @@ export default function ForgotPassword() {
           </View>
         ) : null}
 
-        {sentCode ? (
+        {sentTo ? (
           <View className="mt-6 gap-2">
-            <SuccessMessage text={`${forgotPasswordContent.codeSent} ${sentCode}`} />
+            <SuccessMessage text={`${forgotPasswordContent.codeSent} ${sentTo}`} />
             <NoticeMessage text={forgotPasswordContent.expiresNote(expiresInMinutes)} />
           </View>
         ) : null}

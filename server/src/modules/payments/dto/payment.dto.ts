@@ -18,13 +18,35 @@ export class CreateSepayCheckoutDto {
 }
 
 /**
- * Payload SePay POST sang khi có tiền vào tài khoản. Chỉ khai báo những trường
- * thực sự dùng để đối soát; SePay gửi thêm nhiều trường khác nhưng không cần.
+ * Payload SePay POST sang khi có tiền vào tài khoản. Phải khai báo ĐỦ mọi trường SePay gửi,
+ * kể cả trường không dùng: ValidationPipe toàn cục bật `forbidNonWhitelisted` nên thiếu một
+ * trường là webhook bị trả 400 và không giao dịch nào được ghi nhận.
  */
 export class SepayWebhookDto {
+  /** Mã giao dịch phía SePay, dùng để bỏ qua webhook gửi lặp. */
   @ApiProperty({ example: 92704 })
   @IsOptional()
-  id?: number;
+  id?: number | string;
+
+  @ApiPropertyOptional({ example: '2023-03-25 14:02:37' })
+  @IsOptional()
+  transactionDate?: string;
+
+  @ApiPropertyOptional({ example: '0123499999' })
+  @IsOptional()
+  accountNumber?: string;
+
+  @ApiPropertyOptional({ example: null })
+  @IsOptional()
+  code?: string | null;
+
+  @ApiPropertyOptional({ example: 19077000 })
+  @IsOptional()
+  accumulated?: number;
+
+  @ApiPropertyOptional({ example: null })
+  @IsOptional()
+  subAccount?: string | null;
 
   @ApiPropertyOptional({ example: 'Vietcombank' })
   @IsOptional()

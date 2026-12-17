@@ -3,9 +3,8 @@ import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 import { discoverPostTypeToApi } from '../../common/api-mapping';
 import { Public } from '../../common/auth/auth.decorators';
+import { weekdayLabels } from '../../common/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
-
-const weekdayLabels = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 
 function formatPostDate(value: Date) {
   const pad = (input: number) => input.toString().padStart(2, '0');

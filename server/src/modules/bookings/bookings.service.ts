@@ -14,42 +14,138 @@ import {
 import {
   formatMinutes,
   overlaps,
+  todayInAppTimezone,
   toDateString,
   toDbDate,
 } from '../../common/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { randomCode } from '../../common/random-code';
 import type { Prisma, PriceRule } from '../../generated/prisma/client';
-import { CreateBookingDto } from './dto/booking.dto';
+import type { BookingSlotDto, CreateBookingDto } from './dto/booking.dto';
 
 type BookingWithRelations = Prisma.BookingGetPayload<{
   include: { court: true; venue: true };
 }>;
 
-const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+type Busy = BookingSlotDto & { message: string };
 
-function buildBookingCode(date: string) {
-  const suffix = Array.from(
-    { length: 4 },
-    () => codeAlphabet[Math.floor(Math.random() * codeAlphabet.length)],
-  ).join('');
+/** Số khung online chưa thanh toán một tài khoản được giữ cùng lúc, để một người không chiếm cả sân. */
+const maxPendingOnlineBookings = 10;
 
-  return `TH${date.replaceAll('-', '').slice(2)}${suffix}`;
+export const buildBookingCode = (date: string) =>
+  `TH${date.replaceAll('-', '').slice(2)}${randomCode(4)}`;
+
+/**
+ * Thông điệp lỗi của khung đầu tiên đụng chỗ đã bận, hoặc null nếu không đụng.
+ * Các khung trong cùng request cũng được so với nhau, vì DB chưa có chúng.
+ */
+export function findClash(
+  slots: BookingSlotDto[],
+  busy: Busy[],
+  courtName: (courtId: string) => string,
+): string | null {
+  const taken = [...busy];
+
+  for (const slot of slots) {
+    const clash = taken.find(
+      (item) =>
+        item.courtId === slot.courtId &&
+        overlaps(
+          slot.startMinute,
+          slot.endMinute,
+          item.startMinute,
+          item.endMinute,
+        ),
+    );
+
+    if (clash) return clash.message;
+
+    taken.push({
+      ...slot,
+      message: `${courtName(slot.courtId)} bị chọn trùng khung ${formatMinutes(slot.startMinute)} - ${formatMinutes(slot.endMinute)}`,
+    });
+  }
+
+  return null;
 }
+
+/** Giá cộng dồn theo từng slot, rơi vào khung giá nào thì tính theo khung đó. */
+export function calculatePrice(
+  priceRules: Pick<PriceRule, 'endMinute' | 'pricePerHour' | 'startMinute'>[],
+  hourlyRate: number,
+  startMinute: number,
+  endMinute: number,
+  slotMinutes: number,
+) {
+  let total = 0;
+
+  for (let minute = startMinute; minute < endMinute; minute += slotMinutes) {
+    const rule = priceRules.find(
+      (priceRule) =>
+        minute >= priceRule.startMinute && minute < priceRule.endMinute,
+    );
+    const rate = rule?.pricePerHour ?? hourlyRate;
+    const span = Math.min(slotMinutes, endMinute - minute);
+    total += Math.round((rate * span) / 60);
+  }
+
+  return total;
+}
+
+type ReserveInput = {
+  date: string;
+  note?: string;
+  slots: BookingSlotDto[];
+  /** COUNTER: admin đặt tại quầy, xác nhận luôn và thu tiền mặt. */
+  source: 'COUNTER' | 'ONLINE';
+  userId: string;
+  venueId: string;
+};
 
 @Injectable()
 export class BookingsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(userId: string, dto: CreateBookingDto) {
+    const today = todayInAppTimezone();
+
+    if (dto.date < today) {
+      throw new BadRequestException('Không thể đặt lịch cho ngày đã qua');
+    }
+
+    const pending = await this.prisma.booking.count({
+      where: {
+        bookingDate: { gte: toDbDate(today) },
+        source: 'ONLINE',
+        status: 'PENDING',
+        userId,
+      },
+    });
+
+    if (pending + dto.slots.length > maxPendingOnlineBookings) {
+      throw new ConflictException(
+        `Bạn đang giữ ${pending} khung giờ chưa thanh toán. Vui lòng thanh toán trước khi đặt thêm (tối đa ${maxPendingOnlineBookings} khung).`,
+      );
+    }
+
+    return this.reserve({ ...dto, source: 'ONLINE', userId });
+  }
+
+  /**
+   * Kiểm tra và tạo lịch, dùng chung cho đặt online và đặt tại quầy để giá và luật
+   * chống trùng giống hệt nhau. Ràng buộc `Booking_no_overlap` trong DB chặn nốt
+   * trường hợp hai request cùng lọt qua bước kiểm tra này.
+   */
+  async reserve(input: ReserveInput) {
     const venue = await this.prisma.venue.findUnique({
       include: { priceRules: { orderBy: { sortOrder: 'asc' } } },
-      where: { id: dto.venueId },
+      where: { id: input.venueId },
     });
 
     if (!venue) throw new NotFoundException('Không tìm thấy sân');
 
-    const bookingDate = toDbDate(dto.date);
-    const courtIds = [...new Set(dto.slots.map((slot) => slot.courtId))];
+    const bookingDate = toDbDate(input.date);
+    const courtIds = [...new Set(input.slots.map((slot) => slot.courtId))];
     const courts = await this.prisma.court.findMany({
       where: { id: { in: courtIds }, venueId: venue.id },
     });
@@ -65,7 +161,7 @@ export class BookingsService {
       );
     }
 
-    for (const slot of dto.slots) {
+    for (const slot of input.slots) {
       if (slot.endMinute <= slot.startMinute) {
         throw new BadRequestException('Khung giờ không hợp lệ');
       }
@@ -97,69 +193,43 @@ export class BookingsService {
     ]);
 
     const courtById = new Map(courts.map((court) => [court.id, court]));
+    const courtName = (courtId: string) =>
+      courtById.get(courtId)?.name ?? 'Sân';
+    const range = (item: { endMinute: number; startMinute: number }) =>
+      `${formatMinutes(item.startMinute)} - ${formatMinutes(item.endMinute)}`;
 
-    for (const slot of dto.slots) {
-      const clashBooking = existingBookings.find(
-        (booking) =>
-          booking.courtId === slot.courtId &&
-          overlaps(
-            slot.startMinute,
-            slot.endMinute,
-            booking.startMinute,
-            booking.endMinute,
-          ),
-      );
+    const clash = findClash(
+      input.slots,
+      [
+        ...existingBookings.map((booking) => ({
+          ...booking,
+          message: `${courtName(booking.courtId)} đã có người đặt khung ${range(booking)}`,
+        })),
+        ...blocks.map((block) => ({
+          ...block,
+          message: `${courtName(block.courtId)} đang bận: ${block.title}`,
+        })),
+        // Sự kiện gắn sân thật cũng chiếm chỗ; muốn tham gia thì mua vé chứ không đặt sân.
+        ...events.map((event) => ({
+          ...event,
+          courtId: event.courtId ?? '',
+          message: `${courtName(event.courtId ?? '')} có sự kiện "${event.title}" khung ${range(event)}. Vui lòng mua vé để tham gia.`,
+        })),
+      ],
+      courtName,
+    );
 
-      if (clashBooking) {
-        throw new ConflictException(
-          `${courtById.get(slot.courtId)?.name ?? 'Sân'} đã có người đặt khung ${formatMinutes(clashBooking.startMinute)} - ${formatMinutes(clashBooking.endMinute)}`,
-        );
-      }
+    if (clash) throw new ConflictException(clash);
 
-      const clashBlock = blocks.find(
-        (block) =>
-          block.courtId === slot.courtId &&
-          overlaps(
-            slot.startMinute,
-            slot.endMinute,
-            block.startMinute,
-            block.endMinute,
-          ),
-      );
-
-      if (clashBlock) {
-        throw new ConflictException(
-          `${courtById.get(slot.courtId)?.name ?? 'Sân'} đang bận: ${clashBlock.title}`,
-        );
-      }
-
-      // Sự kiện gắn sân thật cũng chiếm chỗ; muốn tham gia thì mua vé chứ không đặt sân.
-      const clashEvent = events.find(
-        (event) =>
-          event.courtId === slot.courtId &&
-          overlaps(
-            slot.startMinute,
-            slot.endMinute,
-            event.startMinute,
-            event.endMinute,
-          ),
-      );
-
-      if (clashEvent) {
-        throw new ConflictException(
-          `${courtById.get(slot.courtId)?.name ?? 'Sân'} có sự kiện "${clashEvent.title}" khung ${formatMinutes(clashEvent.startMinute)} - ${formatMinutes(clashEvent.endMinute)}. Vui lòng mua vé để tham gia.`,
-        );
-      }
-    }
+    const isCounter = input.source === 'COUNTER';
 
     const created = await this.prisma.$transaction(async (tx) => {
       const bookings: BookingWithRelations[] = [];
 
-      for (const slot of dto.slots) {
-        const court = courtById.get(slot.courtId)!;
-        const totalPrice = this.calculatePrice(
+      for (const slot of input.slots) {
+        const totalPrice = calculatePrice(
           venue.priceRules,
-          court.hourlyRate,
+          courtById.get(slot.courtId)!.hourlyRate,
           slot.startMinute,
           slot.endMinute,
           venue.slotMinutes,
@@ -168,36 +238,37 @@ export class BookingsService {
         const booking = await tx.booking.create({
           data: {
             bookingDate,
-            code: buildBookingCode(dto.date),
+            code: buildBookingCode(input.date),
             courtId: slot.courtId,
             endMinute: slot.endMinute,
-            note: dto.note ?? null,
+            note: input.note ?? null,
             paymentStatus: 'UNPAID',
-            source: 'ONLINE',
+            source: input.source,
             startMinute: slot.startMinute,
-            status: 'PENDING',
+            status: isCounter ? 'CONFIRMED' : 'PENDING',
             totalPrice,
-            userId,
+            userId: input.userId,
             venueId: venue.id,
           },
           include: { court: true, venue: true },
         });
 
+        // Dòng chờ thanh toán mang đúng giá; QR SePay sau này dùng lại chính dòng này.
         await tx.payment.create({
           data: {
-            amount: 0,
+            amount: totalPrice,
             bookingId: booking.id,
-            method: 'E_WALLET',
+            method: isCounter ? 'CASH' : 'E_WALLET',
             status: 'UNPAID',
             transactionCode: `PAY${booking.code}`,
-            userId,
+            userId: input.userId,
           },
         });
 
         await tx.activityEvent.create({
           data: {
             entityId: booking.id,
-            message: `Lịch ${booking.code} được tạo từ ứng dụng.`,
+            message: `Lịch ${booking.code} được tạo từ ${isCounter ? 'quầy' : 'ứng dụng'}.`,
             type: 'BOOKING_CREATED',
           },
         });
@@ -205,14 +276,16 @@ export class BookingsService {
         bookings.push(booking);
       }
 
-      await tx.notification.create({
-        data: {
-          kind: 'BOOKING',
-          message: `Bạn đã giữ ${bookings.length} khung giờ tại ${venue.name} ngày ${dto.date}. Vui lòng thanh toán để xác nhận.`,
-          title: 'Giữ chỗ thành công',
-          userId,
-        },
-      });
+      if (!isCounter) {
+        await tx.notification.create({
+          data: {
+            kind: 'BOOKING',
+            message: `Bạn đã giữ ${bookings.length} khung giờ tại ${venue.name} ngày ${input.date}. Vui lòng thanh toán để xác nhận.`,
+            title: 'Giữ chỗ thành công',
+            userId: input.userId,
+          },
+        });
+      }
 
       return bookings;
     });
@@ -252,19 +325,30 @@ export class BookingsService {
       throw new ConflictException('Lịch đã hoàn thành, không thể huỷ');
     }
 
-    const updated = await this.prisma.booking.update({
-      data: { status: 'CANCELLED' },
-      include: { court: true, venue: true },
-      where: { id: bookingId },
-    });
-
-    await this.prisma.activityEvent.create({
-      data: {
-        entityId: booking.id,
-        message: `Lịch ${booking.code} đã huỷ.`,
-        type: 'BOOKING_UPDATED',
-      },
-    });
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.booking.update({
+        data: {
+          status: 'CANCELLED',
+          ...(booking.paymentStatus === 'UNPAID'
+            ? { paymentStatus: 'FAILED' as const }
+            : {}),
+        },
+        include: { court: true, venue: true },
+        where: { id: bookingId },
+      }),
+      // Đóng khoản chưa trả để QR cũ không còn khớp webhook; khoản đã nhận tiền giữ lại để hoàn.
+      this.prisma.payment.updateMany({
+        data: { status: 'FAILED' },
+        where: { bookingId, status: 'UNPAID' },
+      }),
+      this.prisma.activityEvent.create({
+        data: {
+          entityId: booking.id,
+          message: `Lịch ${booking.code} đã huỷ.`,
+          type: 'BOOKING_UPDATED',
+        },
+      }),
+    ]);
 
     return this.toApiBooking(updated);
   }
@@ -303,28 +387,5 @@ export class BookingsService {
       venueId: booking.venue.id,
       venueName: booking.venue.name,
     };
-  }
-
-  /** Giá cộng dồn theo từng slot, rơi vào khung giá nào thì tính theo khung đó. */
-  private calculatePrice(
-    priceRules: PriceRule[],
-    hourlyRate: number,
-    startMinute: number,
-    endMinute: number,
-    slotMinutes: number,
-  ) {
-    let total = 0;
-
-    for (let minute = startMinute; minute < endMinute; minute += slotMinutes) {
-      const rule = priceRules.find(
-        (priceRule) =>
-          minute >= priceRule.startMinute && minute < priceRule.endMinute,
-      );
-      const rate = rule?.pricePerHour ?? hourlyRate;
-      const span = Math.min(slotMinutes, endMinute - minute);
-      total += Math.round((rate * span) / 60);
-    }
-
-    return total;
   }
 }

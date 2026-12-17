@@ -32,24 +32,6 @@ const countdownLabel = (msLeft: number) => {
 };
 
 /**
- * `qrUrl` từ server chốt số tiền tại lúc tạo giao dịch. Sau khi khách trả thiếu,
- * số còn nợ đã khác nên phải dựng lại ảnh QR theo đúng phần còn lại.
- */
-const buildQrUrl = (checkout: ApiSepayCheckout, amount: number) => {
-  if (amount === checkout.amount) return checkout.qrUrl;
-
-  const params = new URLSearchParams({
-    acc: checkout.accountNumber,
-    amount: String(amount),
-    bank: checkout.bankCode,
-    des: checkout.transferContent,
-    template: "compact",
-  });
-
-  return `https://qr.sepay.vn/img?${params.toString()}`;
-};
-
-/**
  * Màn quét QR: hỏi trạng thái giao dịch theo chu kỳ cho tới khi webhook của SePay
  * báo tiền đã vào, hoặc tới khi mã hết hạn.
  */
@@ -57,6 +39,8 @@ export default function SepayCheckoutSheet({ checkout, isOpen, onClose, onPaid }
   const { token } = useSession();
   const [status, setStatus] = useState<ApiPaymentStatus>("unpaid");
   const [outstanding, setOutstanding] = useState(0);
+  /** Server dựng lại QR theo đúng phần còn nợ sau mỗi lần trả thiếu. */
+  const [progressQrUrl, setProgressQrUrl] = useState("");
   const [msLeft, setMsLeft] = useState(0);
   const [copiedField, setCopiedField] = useState("");
   /** Chặn gọi onPaid nhiều lần: prop là hàm inline nên đổi định danh mỗi lần render. */
@@ -91,6 +75,7 @@ export default function SepayCheckoutSheet({ checkout, isOpen, onClose, onPaid }
           if (!isActive) return;
           setStatus(progress.status);
           setOutstanding(progress.amount);
+          setProgressQrUrl(progress.qrUrl ?? "");
         })
         .catch(() => undefined);
     };
@@ -121,6 +106,7 @@ export default function SepayCheckoutSheet({ checkout, isOpen, onClose, onPaid }
     setSyncedPaymentId(paymentId);
     setStatus("unpaid");
     setOutstanding(0);
+    setProgressQrUrl("");
     setCopiedField("");
   }
 
@@ -177,7 +163,7 @@ export default function SepayCheckoutSheet({ checkout, isOpen, onClose, onPaid }
               <View className="items-center">
                 <Image
                   contentFit="contain"
-                  source={{ uri: buildQrUrl(checkout, amountDue) }}
+                  source={{ uri: progressQrUrl || checkout.qrUrl }}
                   style={{ borderRadius: 12, height: 240, width: 240 }}
                 />
               </View>

@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { hash } from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 
 import {
   activityTypeToApi,
@@ -22,32 +23,59 @@ import {
   userStatusToApi,
   venueStatusToApi,
 } from '../../common/api-mapping';
-import { toDateString, toDbDate } from '../../common/date.util';
+import {
+  todayInAppTimezone,
+  toDateString,
+  toDbDate,
+} from '../../common/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { BookingsService } from '../bookings/bookings.service';
 import {
   AdminCourtDto,
   AdminCreateBookingDto,
   AdminEventDto,
 } from './dto/admin.dto';
 
+/** Khu quản trị chỉ tải lịch và giao dịch từ chừng này ngày trước trở đi. */
+const adminDataDays = 60;
+
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly bookingsService: BookingsService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /** Trả về đúng hình dạng `AdminDataState` mà AdminDataProvider đang dùng. */
   async data() {
+    // shortcut: chỉ gửi lịch/giao dịch `adminDataDays` ngày gần đây (cũ hơn không xem được trên lưới);
+    // khi cần tra lịch cũ thì thêm API lọc theo khoảng ngày thay vì tải hết.
+    const since = toDbDate(todayInAppTimezone());
+    since.setUTCDate(since.getUTCDate() - adminDataDays);
+
     const [activityEvents, bookings, courts, customers, payments, venues] =
       await Promise.all([
         this.prisma.activityEvent.findMany({
           orderBy: { createdAt: 'desc' },
           take: 50,
         }),
-        this.prisma.booking.findMany({ orderBy: { bookingDate: 'desc' } }),
+        this.prisma.booking.findMany({
+          orderBy: { bookingDate: 'desc' },
+          where: { bookingDate: { gte: since } },
+        }),
         this.prisma.court.findMany({ orderBy: { sortOrder: 'asc' } }),
         // Không lọc theo role: tài khoản quản trị cũng đặt sân được, mà lưới lịch tra
         // khách theo danh sách này — thiếu ai thì lịch của người đó biến mất khỏi lưới.
         this.prisma.user.findMany({ orderBy: { createdAt: 'asc' } }),
-        this.prisma.payment.findMany({ orderBy: { createdAt: 'desc' } }),
+        this.prisma.payment.findMany({
+          orderBy: { createdAt: 'desc' },
+          where: {
+            OR: [
+              { createdAt: { gte: since } },
+              { booking: { bookingDate: { gte: since } } },
+            ],
+          },
+        }),
         this.prisma.venue.findMany({ orderBy: { name: 'asc' } }),
       ]);
 
@@ -98,6 +126,7 @@ export class AdminService {
         customerId: payment.userId,
         id: payment.id,
         method: paymentMethodToApi[payment.method],
+        paidAmount: payment.paidAmount,
         paidAt: payment.paidAt?.toISOString(),
         status: paymentStatusToApi[payment.status],
         ticketId: payment.ticketId,
@@ -166,31 +195,13 @@ export class AdminService {
 
   async createBooking(dto: AdminCreateBookingDto) {
     const court = await this.prisma.court.findUnique({
-      include: { venue: { include: { priceRules: true } } },
       where: { id: dto.courtId },
     });
 
     if (!court) throw new NotFoundException('Không tìm thấy sân');
-    if (dto.endMinute <= dto.startMinute) {
-      throw new BadRequestException('Khung giờ không hợp lệ');
-    }
 
-    const bookingDate = toDbDate(dto.bookingDate);
-
-    const clash = await this.prisma.booking.findFirst({
-      where: {
-        bookingDate,
-        courtId: dto.courtId,
-        startMinute: { lt: dto.endMinute },
-        endMinute: { gt: dto.startMinute },
-        status: { not: 'CANCELLED' },
-      },
-    });
-
-    if (clash) {
-      throw new BadRequestException(`Khung giờ đã có lịch ${clash.code}`);
-    }
-
+    // Mật khẩu ngẫu nhiên không ai biết; khách muốn dùng app thì lấy lại qua "Quên mật khẩu".
+    // Đặt bằng SĐT như trước thì ai biết số cũng đăng nhập được.
     const customer =
       (await this.prisma.user.findUnique({
         where: { phone: dto.customerPhone },
@@ -198,58 +209,39 @@ export class AdminService {
       (await this.prisma.user.create({
         data: {
           fullName: dto.customerName,
-          passwordHash: await hash(dto.customerPhone, 10),
+          passwordHash: await hash(randomBytes(16).toString('hex'), 10),
           phone: dto.customerPhone,
         },
       }));
 
-    const hours = (dto.endMinute - dto.startMinute) / 60;
-    const code = `TH${dto.bookingDate.replaceAll('-', '').slice(2)}${(
-      (await this.prisma.booking.count({ where: { bookingDate } })) + 1
-    )
-      .toString()
-      .padStart(2, '0')}`;
-
-    const booking = await this.prisma.booking.create({
-      data: {
-        bookingDate,
-        code,
-        courtId: dto.courtId,
-        endMinute: dto.endMinute,
-        note: dto.note ?? null,
-        source: 'COUNTER',
-        startMinute: dto.startMinute,
-        status: 'CONFIRMED',
-        totalPrice: Math.round(court.hourlyRate * hours),
-        userId: customer.id,
-        venueId: court.venueId,
-      },
+    const { bookings } = await this.bookingsService.reserve({
+      date: dto.bookingDate,
+      note: dto.note,
+      slots: [
+        {
+          courtId: dto.courtId,
+          endMinute: dto.endMinute,
+          startMinute: dto.startMinute,
+        },
+      ],
+      source: 'COUNTER',
+      userId: customer.id,
+      venueId: court.venueId,
     });
 
-    await this.prisma.payment.create({
-      data: {
-        amount: 0,
-        bookingId: booking.id,
-        method: 'CASH',
-        status: 'UNPAID',
-        transactionCode: `PAY${booking.code}`,
-        userId: customer.id,
-      },
-    });
-
-    await this.logActivity(
-      'BOOKING_CREATED',
-      booking.id,
-      `Lịch ${booking.code} được tạo từ quầy.`,
-    );
-
-    return { code: booking.code, id: booking.id };
+    return { code: bookings[0].code, id: bookings[0].id };
   }
 
   async updateBookingStatus(bookingId: string, status: string) {
     const mapped =
       bookingStatusFromApi[status as keyof typeof bookingStatusFromApi];
     if (!mapped) throw new BadRequestException('Trạng thái lịch không hợp lệ');
+
+    // Huỷ đi chung đường với khách tự huỷ để khoản chưa trả cũng được đóng lại.
+    if (mapped === 'CANCELLED') {
+      await this.bookingsService.cancel('', bookingId, true);
+      return { id: bookingId };
+    }
 
     const booking = await this.prisma.booking.update({
       data: { status: mapped },
@@ -290,6 +282,14 @@ export class AdminService {
       await this.prisma.booking.update({
         data: { paymentStatus: mapped },
         where: { id: payment.bookingId },
+      });
+    }
+
+    // Vé chờ trả mà admin đánh dấu thất bại thì huỷ vé để nhả chỗ cho người khác.
+    if (payment.ticketId && mapped === 'FAILED') {
+      await this.prisma.eventTicket.updateMany({
+        data: { status: 'CANCELLED' },
+        where: { id: payment.ticketId, status: 'PENDING' },
       });
     }
 

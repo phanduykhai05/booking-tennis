@@ -1334,6 +1334,7 @@ const activityEvents = [
 ];
 
 async function reset() {
+  await prisma.sepayTransaction.deleteMany();
   await prisma.eventTicket.deleteMany();
   await prisma.venueEvent.deleteMany();
   await prisma.payment.deleteMany();
@@ -1538,10 +1539,15 @@ async function seedAdminBookings() {
     });
   }
 
+  // `amount` trong bảng mẫu là số đã nhận; DB lưu số phải trả ở `amount`, số đã nhận ở `paidAmount`.
   for (const payment of adminPayments) {
+    const booking = adminBookings.find((item) => item.id === payment.bookingId);
+
     await prisma.payment.create({
       data: {
         ...payment,
+        amount: booking?.totalPrice ?? payment.amount,
+        paidAmount: payment.amount,
         createdAt: at(payment.createdAt),
         paidAt: payment.paidAt ? at(payment.paidAt) : null,
       },

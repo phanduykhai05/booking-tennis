@@ -66,9 +66,13 @@ export default function CourtScheduleBooking({ backHref, initialDate, initialSch
     [venueId],
   );
 
+  // Ngày của dữ liệu đang hiển thị. So với ngày này chứ không với ngày mở màn hình: đi sang ngày
+  // khác rồi quay lại thì `schedule` đang là dữ liệu của ngày kia, phải tải lại.
+  const loadedDate = schedule.config.initialDate;
+
   // setState nằm trong callback của promise để effect không cập nhật state ngay trong thân hàm.
   useEffect(() => {
-    if (date === initialDate) return;
+    if (date === loadedDate) return;
 
     let isActive = true;
 
@@ -88,7 +92,7 @@ export default function CourtScheduleBooking({ backHref, initialDate, initialSch
     return () => {
       isActive = false;
     };
-  }, [date, initialDate, venueId]);
+  }, [date, loadedDate, venueId]);
 
   const timeSlots = useMemo(() => getTimeSlots(schedule.config), [schedule.config]);
   const selectedSlots = useMemo(
@@ -105,7 +109,8 @@ export default function CourtScheduleBooking({ backHref, initialDate, initialSch
   };
 
   const changeDate = (nextDate: string) => {
-    if (nextDate !== initialDate) setIsLoading(true);
+    // Gán cả false: đổi ngày rồi quay lại trước khi tải xong thì request kia đã bị bỏ, không ai tắt loading.
+    setIsLoading(nextDate !== loadedDate);
     setDate(nextDate);
     setSelectedKeys([]);
     setSuccessMessage("");

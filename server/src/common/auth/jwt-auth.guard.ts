@@ -10,6 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
 import type { UserRole } from '../../generated/prisma/enums';
+import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser, IS_PUBLIC_KEY, ROLES_KEY } from './auth.decorators';
 
 type JwtPayload = { phone: string; role: UserRole; sub: string };
@@ -18,6 +19,7 @@ type JwtPayload = { phone: string; role: UserRole; sub: string };
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly jwtService: JwtService,
+    private readonly prisma: PrismaService,
     private readonly reflector: Reflector,
   ) {}
 
@@ -32,16 +34,28 @@ export class JwtAuthGuard implements CanActivate {
 
     // Route công khai vẫn giải mã token nếu có, để endpoint biết ai đang xem.
     if (token) {
-      try {
-        const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
+      const payload = await this.jwtService
+        .verifyAsync<JwtPayload>(token)
+        .catch(() => null);
+
+      // Đọc lại từ DB thay vì tin token 7 ngày: tài khoản bị khoá hay bị đổi vai trò có hiệu lực ngay.
+      const account = payload
+        ? await this.prisma.user.findUnique({
+            select: { id: true, phone: true, role: true, status: true },
+            where: { id: payload.sub },
+          })
+        : null;
+
+      if (account?.status === 'ACTIVE') {
         (request as Request & { user?: AuthUser }).user = {
-          id: payload.sub,
-          phone: payload.phone,
-          role: payload.role,
+          id: account.id,
+          phone: account.phone,
+          role: account.role,
         };
-      } catch {
-        if (!isPublic)
-          throw new UnauthorizedException('Phiên đăng nhập đã hết hạn');
+      } else if (!isPublic) {
+        throw new UnauthorizedException(
+          account ? 'Tài khoản đang bị khoá' : 'Phiên đăng nhập đã hết hạn',
+        );
       }
     }
 

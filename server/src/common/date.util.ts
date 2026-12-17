@@ -10,7 +10,8 @@ export function toDbDate(value: string): Date {
 
   const date = new Date(`${value}T00:00:00.000Z`);
 
-  if (Number.isNaN(date.getTime())) {
+  // Date tự lăn "2026-02-31" sang 03/03, nên so lại chuỗi để bắt ngày không tồn tại.
+  if (Number.isNaN(date.getTime()) || toDateString(date) !== value) {
     throw new BadRequestException('Ngày không hợp lệ');
   }
 
@@ -23,6 +24,11 @@ export function toDateString(value: Date): string {
 }
 
 export const appTimezone = 'Asia/Bangkok';
+
+/** Giờ Việt Nam lệch UTC +7 và không đổi theo mùa. */
+export const appTimezoneOffsetMinutes = 7 * 60;
+
+export const weekdayLabels = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 
 /**
  * "Hôm nay" theo giờ Việt Nam. Dùng UTC sẽ lệch một ngày trong khoảng 00:00-07:00
@@ -41,12 +47,6 @@ export function formatMinutes(minute: number): string {
   const hours = Math.floor(minute / 60);
   const minutes = minute % 60;
   return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
-}
-
-export function shiftDate(value: string, days: number): string {
-  const date = toDbDate(value);
-  date.setUTCDate(date.getUTCDate() + days);
-  return toDateString(date);
 }
 
 /** Hai khoảng phút có giao nhau hay không (chạm mép không tính là trùng). */

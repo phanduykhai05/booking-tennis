@@ -39,10 +39,7 @@ if [ ! -f "$SERVER_DIR/.env" ]; then
   die "Khong thay $SERVER_DIR/.env — may nay chua duoc cai dat. Chay bootstrap-server.sh truoc."
 fi
 
-step "0. Backup .env va database"
-cp "$SERVER_DIR/.env" /tmp/tennishub.env.bak
-ok "da backup .env"
-
+step "0. Backup database"
 if [ "$SKIP_BACKUP" = "1" ]; then
   echo "[i] bo qua backup DB (SKIP_BACKUP=1)"
 else
@@ -51,72 +48,111 @@ else
   ok "da backup DB -> ~/backup-before-deploy.dump ($(du -h "$HOME/backup-before-deploy.dump" | cut -f1))"
 fi
 
+# Ban moi duoc giai nen va build o server.new / web.new. Ban dang chay KHONG bi dung toi cho toi
+# khi build xong, nen build loi (mang chap chon, lockfile sai...) thi site van chay ban cu.
+NEW_SERVER="$SERVER_DIR.new"
+NEW_WEB="$APP/web.new"
+STAGE="$APP/.stage"
+
+start_api() {
+  if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
+    pm2 delete "$PM2_NAME" >/dev/null
+  fi
+  pm2 start "$SERVER_DIR/dist/main.js" \
+    --name "$PM2_NAME" \
+    --cwd "$SERVER_DIR" \
+    --time \
+    --max-memory-restart 512M
+}
+
+wait_healthy() {
+  for i in $(seq 1 25); do
+    if curl -s -m 5 "$HEALTH_URL" | grep -q '"status":"ok"'; then
+      ok "API len sau ${i}s"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 # ------------------------------------------------------- 1. giai nen + .env
-step "1. Giai nen (giu nguyen .env production)"
-rm -rf "$SERVER_DIR"
+step "1. Giai nen vao thu muc moi (giu nguyen ban dang chay)"
+rm -rf "$NEW_SERVER" "$NEW_WEB" "$STAGE"
+mkdir -p "$STAGE"
+
+tar -xzf /tmp/server.tgz -C "$STAGE"
+mv "$STAGE/server" "$NEW_SERVER"
 if [ "$SKIP_WEB" != "1" ]; then
-  rm -rf "$APP/web"
+  tar -xzf /tmp/web.tgz -C "$STAGE"
+  mv "$STAGE/dist" "$NEW_WEB"
 fi
+rm -rf "$STAGE"
 
-tar -xzf /tmp/server.tgz -C "$APP"
-if [ "$SKIP_WEB" != "1" ]; then
-  tar -xzf /tmp/web.tgz -C "$APP"
-  mv "$APP/dist" "$APP/web"
-fi
+# Secret: tar KHONG chua .env nen copy tu ban dang chay.
+cp "$SERVER_DIR/.env" "$NEW_SERVER/.env"
+chmod 600 "$NEW_SERVER/.env"
 
-# Phuc hoi secret: tar KHONG chua .env nen phai copy lai tu backup.
-cp /tmp/tennishub.env.bak "$SERVER_DIR/.env"
-chmod 600 "$SERVER_DIR/.env"
+grep -q '^DATABASE_URL=' "$NEW_SERVER/.env" || die ".env thieu DATABASE_URL — dung lai de tranh mat secret"
+grep -q '^JWT_SECRET='   "$NEW_SERVER/.env" || die ".env thieu JWT_SECRET — dung lai de tranh mat secret"
 
-rm -f /tmp/server.tgz /tmp/tennishub.env.bak
+rm -f /tmp/server.tgz
 if [ "$SKIP_WEB" != "1" ]; then
   rm -f /tmp/web.tgz
 fi
 
-grep -q '^DATABASE_URL=' "$SERVER_DIR/.env" || die ".env thieu DATABASE_URL — dung lai de tranh mat secret"
-grep -q '^JWT_SECRET='   "$SERVER_DIR/.env" || die ".env thieu JWT_SECRET — dung lai de tranh mat secret"
-
-ok "server: $(find "$SERVER_DIR" -type f | wc -l) file"
+ok "server: $(find "$NEW_SERVER" -type f | wc -l) file"
 if [ "$SKIP_WEB" != "1" ]; then
-  ok "web: $(find "$APP/web" -type f | wc -l) file"
+  ok "web: $(find "$NEW_WEB" -type f | wc -l) file"
 fi
 
 # ---------------------------------------------------------- 2. cai + build
-step "2. Cai dat va build"
-cd "$SERVER_DIR"
+step "2. Cai dat va build (trong $NEW_SERVER)"
+cd "$NEW_SERVER"
 command -v pnpm >/dev/null 2>&1 || die "Chua co pnpm trong PATH (~/.local/bin) — chay bootstrap-server.sh"
 
 pnpm install --frozen-lockfile
 npx prisma generate
-npx prisma migrate deploy
 pnpm build
 
-if [ ! -f "$SERVER_DIR/dist/main.js" ]; then
-  die "Build xong nhung khong co dist/main.js"
+if [ ! -f "$NEW_SERVER/dist/main.js" ]; then
+  die "Build xong nhung khong co dist/main.js — ban cu van dang chay"
 fi
 ok "build xong"
 
-# ------------------------------------------------------------ 3. khoi dong
-step "3. Khoi dong lai PM2 (chi $PM2_NAME)"
-if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
-  pm2 delete "$PM2_NAME" >/dev/null
-  ok "da xoa process cu (de ap dung dung tham so khoi dong)"
+# Migration chay sau khi build thanh cong. Neu migration loi (vd. DB da co lich trung gio
+# khien rang buoc Booking_no_overlap khong tao duoc) thi dung lai, ban cu van chay.
+npx prisma migrate deploy
+
+# ------------------------------------------------------------ 3. doi ban
+step "3. Doi sang ban moi va khoi dong lai PM2 (chi $PM2_NAME)"
+cd "$APP"
+rm -rf "$SERVER_DIR.old" "$APP/web.old"
+mv "$SERVER_DIR" "$SERVER_DIR.old"
+mv "$NEW_SERVER" "$SERVER_DIR"
+if [ "$SKIP_WEB" != "1" ]; then
+  if [ -d "$APP/web" ]; then mv "$APP/web" "$APP/web.old"; fi
+  mv "$NEW_WEB" "$APP/web"
 fi
 
-pm2 start "$SERVER_DIR/dist/main.js" \
-  --name "$PM2_NAME" \
-  --cwd "$SERVER_DIR" \
-  --time \
-  --max-memory-restart 512M
+start_api
 
-for i in $(seq 1 25); do
-  code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$HEALTH_URL" || true)
-  if [ "$code" = "200" ]; then
-    ok "API len sau ${i}s"
-    break
+if ! wait_healthy; then
+  echo "[x] Health check that bai. Response: $(curl -s -m 10 "$HEALTH_URL" || true)"
+  echo "--- 30 dong log cuoi ---"
+  pm2 logs "$PM2_NAME" --lines 30 --nostream || true
+
+  echo "[!] Quay lai ban cu"
+  rm -rf "$SERVER_DIR"
+  mv "$SERVER_DIR.old" "$SERVER_DIR"
+  if [ "$SKIP_WEB" != "1" ] && [ -d "$APP/web.old" ]; then
+    rm -rf "$APP/web"
+    mv "$APP/web.old" "$APP/web"
   fi
-  sleep 1
-done
+  start_api
+  wait_healthy && pm2 save
+  die "Deploy that bai, da quay lai ban cu. Luu y: migration (neu co) da chay tren DB."
+fi
 
 # ------------------------------------------------------------- 4. kiem tra
 step "4. Kiem tra"
@@ -126,18 +162,11 @@ echo -n "web /            : "; curl -s -m 10 -o /dev/null -w '%{http_code}\n' "$
 echo -n "web /admin/      : "; curl -s -m 10 -o /dev/null -w '%{http_code}\n' "${BASE_URL}/admin/"
 echo -n "web /bookings    : "; curl -s -m 10 -o /dev/null -w '%{http_code}\n' "${BASE_URL}/bookings"
 
-health="$(curl -s -m 10 "$HEALTH_URL" || true)"
-if ! echo "$health" | grep -q '"status":"ok"'; then
-  echo "[x] Health check that bai. Response: $health"
-  echo "--- 30 dong log cuoi ---"
-  pm2 logs "$PM2_NAME" --lines 30 --nostream || true
-  exit 1
-fi
-
 # ----------------------------------------------------------------- 5. save
 step "5. Luu trang thai PM2 (de tu chay lai khi reboot)"
 pm2 save
 pm2 list | grep -E 'name|tennishub|mocphim' || pm2 list
+ok "ban truoc giu o $SERVER_DIR.old (va web.old) de quay lai tay neu can"
 
 echo
 echo "DEPLOY_OK"
