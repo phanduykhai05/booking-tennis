@@ -1,5 +1,5 @@
 import { ArrowLeft, Clock3, Heart, MapPin, Phone, Share2, Star } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import images from "@/components/assets/images";
@@ -17,9 +17,30 @@ type VenuePreviewSheetProps = {
   venue: Venue;
 };
 
+/** Thời gian chạy hiệu ứng đóng; phải khớp `sheet-out` trong tailwind.config.js. */
+const closeAnimationMs = 220;
+
 export default function VenuePreviewSheet({ content, onClose, venue }: VenuePreviewSheetProps) {
-  useEscapeKey(true, onClose);
   const navigate = useNavigate();
+  const [isClosing, setIsClosing] = useState(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Trượt xuống rồi mới báo cho cha gỡ sheet; nếu gỡ ngay thì sheet biến mất không có hiệu ứng.
+  const requestClose = useCallback(() => {
+    if (closeTimer.current) return;
+
+    setIsClosing(true);
+    closeTimer.current = setTimeout(onClose, closeAnimationMs);
+  }, [onClose]);
+
+  useEffect(
+    () => () => {
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+    },
+    [],
+  );
+
+  useEscapeKey(true, requestClose);
   const [activeTab, setActiveTab] = useState<VenuePreviewTab["id"]>("information");
   const [detail, setDetail] = useState<ApiVenueDetail | null>(null);
 
@@ -47,19 +68,22 @@ export default function VenuePreviewSheet({ content, onClose, venue }: VenuePrev
   return (
     <div
       aria-modal="true"
-      className="fixed inset-0 z-[2000] justify-end bg-[#102c25]/65"
+      className={`fixed inset-0 z-[2000] justify-end bg-[#102c25]/65 motion-reduce:animate-none ${isClosing ? "animate-fade-out" : "animate-fade-in"}`}
       role="dialog"
     >
-      <Touch accessibilityLabel="Đóng thông tin sân" className="h-16" onPress={onClose} />
+      <Touch accessibilityLabel="Đóng thông tin sân" className="h-16" onPress={requestClose} />
 
-      <div className="flex-1 overflow-hidden rounded-t-[22px] bg-white" style={shadow.sheet}>
+      <div
+        className={`flex-1 overflow-hidden rounded-t-[22px] bg-white motion-reduce:animate-none ${isClosing ? "animate-sheet-out" : "animate-sheet-in"}`}
+        style={shadow.sheet}
+      >
         <div className="grow shrink overflow-y-auto overflow-x-hidden">
           <div className="pb-8">
             <div className="h-[155px]">
               <img alt="" className="object-cover" src={images.venueCovers[venue.cover]} style={{ height: "100%", width: "100%" }} />
               <div className="absolute inset-0 bg-black/20" />
 
-              <Touch accessibilityLabel="Đóng" className="absolute left-3 top-4 rounded-full bg-white p-2" onPress={onClose}>
+              <Touch accessibilityLabel="Đóng" className="absolute left-3 top-4 rounded-full bg-white p-2" onPress={requestClose}>
                 <ArrowLeft color="#007b49" size={20} />
               </Touch>
 
