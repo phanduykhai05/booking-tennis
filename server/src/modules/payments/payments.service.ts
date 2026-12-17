@@ -134,7 +134,7 @@ export class PaymentsService {
       );
     }
 
-    // Còn giao dịch SePay trả thiếu đang mở thì bù nốt phần còn lại chứ không thu lại từ đầu.
+    // Còn giao dịch trả thiếu đang mở thì bù nốt phần còn lại chứ không thu lại từ đầu.
     if (settled?.status === 'PARTIAL' && settled.transferContent) {
       return this.toCheckoutResponse(
         settled,
@@ -189,19 +189,14 @@ export class PaymentsService {
     }
 
     const expiresAt = this.expiryFrom(payment.createdAt);
-    const outstanding = Math.max(payment.amount - payment.paidAmount, 0);
 
     return {
-      amount: outstanding,
+      amount: Math.max(payment.amount - payment.paidAmount, 0),
       expiresAt: expiresAt.toISOString(),
       isExpired: payment.status === 'UNPAID' && expiresAt <= new Date(),
       paidAmount: payment.paidAmount,
       paidAt: payment.paidAt === null ? null : payment.paidAt.toISOString(),
       paymentId: payment.id,
-      // QR theo đúng phần còn nợ, để trả thiếu rồi bù tiếp thì client không phải tự dựng lại.
-      qrUrl: payment.transferContent
-        ? this.sepay.buildQrUrl(outstanding, payment.transferContent)
-        : null,
       status: paymentStatusToApi[payment.status],
       totalAmount: payment.amount,
       transactionCode: payment.transactionCode,
@@ -241,21 +236,28 @@ export class PaymentsService {
         item.transferContent && haystack.includes(squash(item.transferContent)),
     );
 
-    if (!payment) {
-      return { matched: false, reason: 'no-matching-payment', success: true };
-    }
-
-    // SePay gửi lại webhook khi phản hồi chậm; cùng một mã giao dịch thì chỉ cộng tiền một lần.
-    const gatewayId = String(dto.id ?? dto.referenceCode ?? '');
-
     try {
-      const isFullyPaid = await this.prisma.$transaction(async (tx) => {
-        if (gatewayId) {
-          await tx.sepayTransaction.create({ data: { id: gatewayId } });
+      return await this.prisma.$transaction(async (tx) => {
+        // Ghi id SePay trước tiên: webhook gửi lại cùng id vướng khoá chính và rơi xuống catch.
+        await tx.sepayTransaction.create({
+          data: {
+            amount: dto.transferAmount,
+            content: dto.content ?? dto.description ?? null,
+            id: String(dto.id),
+            paymentId: payment?.id ?? null,
+          },
+        });
+
+        if (!payment) {
+          return {
+            matched: false,
+            reason: 'no-matching-payment',
+            success: true,
+          };
         }
 
-        // Cộng trong DB (và khoá dòng tới hết transaction) để hai lần chuyển cùng lúc không ghi đè nhau.
-        const { paidAmount } = await tx.payment.update({
+        // increment là phép cộng nguyên tử trong DB: hai khoản đến cùng lúc không đè nhau.
+        const updated = await tx.payment.update({
           data: {
             gatewayRef: dto.referenceCode ?? null,
             paidAmount: { increment: dto.transferAmount },
@@ -263,26 +265,28 @@ export class PaymentsService {
           where: { id: payment.id },
         });
 
-        const fullyPaid = paidAmount >= payment.amount;
-        // Chỉ lần chuyển làm đủ tiền mới chốt lịch/vé, tránh cộng soldCount hai lần.
+        const isFullyPaid = updated.paidAmount >= updated.amount;
+        // Chỉ ghi nhận "đã trả đủ" đúng một lần, ở khoản tiền làm vượt ngưỡng.
         const justPaid =
-          fullyPaid && paidAmount - dto.transferAmount < payment.amount;
+          isFullyPaid &&
+          updated.paidAmount - dto.transferAmount < updated.amount;
 
         await tx.payment.update({
           data: {
-            status: fullyPaid ? 'PAID' : 'PARTIAL',
-            ...(justPaid ? { paidAt: new Date() } : {}),
+            paidAt: isFullyPaid ? (updated.paidAt ?? new Date()) : null,
+            status: isFullyPaid ? 'PAID' : 'PARTIAL',
           },
           where: { id: payment.id },
         });
 
         if (payment.bookingId) {
           await tx.booking.update({
-            data: { paymentStatus: fullyPaid ? 'PAID' : 'PARTIAL' },
+            data: { paymentStatus: isFullyPaid ? 'PAID' : 'PARTIAL' },
             where: { id: payment.bookingId },
           });
 
-          // Lịch đã huỷ giữ nguyên trạng thái (chỗ có thể đã nhường người khác); admin hoàn tiền tay.
+          // Chỉ xác nhận lịch đang chờ. Lịch đã huỷ giữ nguyên (chỗ có thể đã nhường người khác);
+          // admin thấy "đã huỷ + đã trả" và hoàn tiền tay.
           if (justPaid) {
             await tx.booking.updateMany({
               data: { status: 'CONFIRMED' },
@@ -305,40 +309,35 @@ export class PaymentsService {
         }
 
         const received = dto.transferAmount.toLocaleString('vi-VN');
-        const missing = (payment.amount - paidAmount).toLocaleString('vi-VN');
+        const missing = Math.max(
+          updated.amount - updated.paidAmount,
+          0,
+        ).toLocaleString('vi-VN');
 
         await tx.notification.create({
           data: {
             kind: 'BOOKING',
-            message: fullyPaid
+            message: isFullyPaid
               ? `Đã nhận ${received} ₫ cho giao dịch ${payment.transactionCode}.`
               : `Đã nhận ${received} ₫ cho giao dịch ${payment.transactionCode}, còn thiếu ${missing} ₫.`,
-            title: fullyPaid ? 'Thanh toán thành công' : 'Thanh toán chưa đủ',
+            title: isFullyPaid ? 'Thanh toán thành công' : 'Thanh toán chưa đủ',
             userId: payment.userId,
           },
         });
 
-        return fullyPaid;
+        return {
+          matched: true,
+          paymentId: payment.id,
+          status: isFullyPaid ? 'paid' : 'partial',
+          success: true,
+        };
       });
-
-      return {
-        matched: true,
-        paymentId: payment.id,
-        status: isFullyPaid ? 'paid' : 'partial',
-        success: true,
-      };
     } catch (error) {
-      // Trùng khoá chính SepayTransaction: giao dịch này đã cộng rồi, báo thành công để SePay thôi gửi lại.
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        return {
-          duplicate: true,
-          matched: true,
-          paymentId: payment.id,
-          success: true,
-        };
+        return { matched: false, reason: 'duplicate', success: true };
       }
 
       throw error;

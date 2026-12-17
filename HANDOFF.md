@@ -222,12 +222,13 @@ pg_dump -h 127.0.0.1 -U tennishub -d booking_tenis -Fc -f ~/backup-$(date +%F).d
 
 ## 6. ⚠️ NỢ BẢO MẬT — ĐỌC TRƯỚC KHI LÀM GÌ KHÁC
 
-> **Cập nhật 2026-12-17 — đã vá trong code, chưa deploy:** forgot-password không trả `code` nữa (mã ghi vào
-> `pm2 logs`), mã sinh bằng `crypto.randomInt`, sai 5 lần thì huỷ mã, 1 phút mới xin mã mới; đăng nhập sai 5 lần
-> khoá 15 phút (đếm theo tài khoản trong DB vì sau Tailscale Funnel không chắc có IP thật của khách); guard đọc
-> trạng thái/vai trò từ DB mỗi request; tài khoản tạo tại quầy có mật khẩu ngẫu nhiên. **Còn phải làm tay:** đổi
-> mật khẩu ADMIN và 9 tài khoản seed trên production (sau khi deploy: dùng "Quên mật khẩu", đọc mã trong
-> `pm2 logs tennishub-api`).
+> **Cập nhật 2026-12-17 — đã vá trong code, chưa deploy:** forgot-password chỉ trả `code` khi bật
+> `EXPOSE_RESET_CODE=true` (mặc định `false`), mã ghi vào `pm2 logs`, sinh bằng `crypto.randomInt`, mỗi mã chỉ được
+> đoán một lần và mỗi tài khoản 1 phút mới xin được mã mới; đăng nhập sai 5 lần khoá 15 phút (đếm theo tài khoản
+> trong DB vì sau Tailscale Funnel không chắc có IP thật của khách); guard đọc trạng thái/vai trò từ DB mỗi request;
+> tài khoản tạo tại quầy có mật khẩu ngẫu nhiên. **Còn phải làm tay:** kiểm tra `EXPOSE_RESET_CODE` trong
+> `~/apps/tennishub/server/.env` trên server không phải `true`, rồi đổi mật khẩu ADMIN và 9 tài khoản seed (sau khi
+> deploy: dùng "Quên mật khẩu", đọc mã trong `pm2 logs tennishub-api`).
 
 App đang **public trên internet**. Ba vấn đề dưới đây cộng lại khiến app gần như không được bảo vệ.
 

@@ -177,8 +177,6 @@ export type ApiPaymentProgress = {
   paidAmount: number;
   paidAt: string | null;
   paymentId: string;
-  /** Ảnh QR cho đúng phần còn nợ; null khi giao dịch không qua SePay. */
-  qrUrl: string | null;
   status: ApiPaymentStatus;
   totalAmount: number;
   transactionCode: string;

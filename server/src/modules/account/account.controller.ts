@@ -150,27 +150,22 @@ export class AccountController {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
-      // Khoá dòng sự kiện tới hết transaction: hai người mua cùng lúc phải đếm chỗ lần lượt,
-      // nếu không cả hai cùng thấy còn chỗ và bán quá sức chứa.
-      await tx.$queryRaw`SELECT id FROM "VenueEvent" WHERE id = ${eventId} FOR UPDATE`;
+      // Khoá theo sự kiện rồi mới đếm chỗ trống: mua cùng lúc phải xếp hàng, không bán quá sức chứa.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`event:${eventId}`}))`;
 
-      const { capacity, soldCount } = await tx.venueEvent.findUniqueOrThrow({
+      const { soldCount } = await tx.venueEvent.findUniqueOrThrow({
+        select: { soldCount: true },
         where: { id: eventId },
       });
 
-      // soldCount chỉ đếm vé đã trả tiền; vé đang chờ trả vẫn phải giữ chỗ tạm.
-      const [held, mine] = await Promise.all([
-        tx.eventTicket.aggregate({
-          _sum: { quantity: true },
-          where: { eventId, status: 'PENDING' },
-        }),
-        tx.eventTicket.aggregate({
-          _sum: { quantity: true },
-          where: { eventId, status: { not: 'CANCELLED' }, userId: user.id },
-        }),
-      ]);
+      // soldCount chỉ đếm vé đã trả tiền; vé đang chờ chuyển khoản vẫn phải giữ chỗ tạm.
+      const heldSeats = await tx.eventTicket.aggregate({
+        _sum: { quantity: true },
+        where: { eventId, status: 'PENDING' },
+      });
 
-      const remaining = capacity - soldCount - (held._sum.quantity ?? 0);
+      const remaining =
+        event.capacity - soldCount - (heldSeats._sum.quantity ?? 0);
 
       if (dto.quantity > remaining) {
         return {
@@ -178,7 +173,12 @@ export class AccountController {
         };
       }
 
+      const mine = await tx.eventTicket.aggregate({
+        _sum: { quantity: true },
+        where: { eventId, status: { not: 'CANCELLED' }, userId: user.id },
+      });
       const owned = mine._sum.quantity ?? 0;
+
       if (owned + dto.quantity > maxTicketsPerUser) {
         return {
           error: `Mỗi tài khoản giữ tối đa ${maxTicketsPerUser} vé cho một sự kiện (bạn đang có ${owned} vé)`,
@@ -186,8 +186,9 @@ export class AccountController {
       }
 
       // Cả hai cách trả đều chờ tiền mới chốt vé: SePay đợi webhook, trả tại quầy đợi admin
-      // đánh dấu đã thu. Trước đây vé trả tại quầy được tính PAID ngay dù chưa thu đồng nào.
-      const ticket = await tx.eventTicket.create({
+      // đánh dấu đã thu. Tính PAID ngay khi chưa thu đồng nào thì một người gõ số lượng
+      // bằng số chỗ còn lại là bán sạch sự kiện miễn phí.
+      const created = await tx.eventTicket.create({
         data: {
           eventId,
           phone: dto.phone,
@@ -201,10 +202,10 @@ export class AccountController {
       if (!isSepay) {
         await tx.payment.create({
           data: {
-            amount: ticket.totalPrice,
+            amount: created.totalPrice,
             method: 'CASH',
             status: 'UNPAID',
-            ticketId: ticket.id,
+            ticketId: created.id,
             transactionCode: `PAYTK${randomCode(10)}`,
             userId: user.id,
           },
@@ -220,13 +221,12 @@ export class AccountController {
         });
       }
 
-      return { ticket };
+      return { created };
     });
 
-    if (!result.ticket) return { error: result.error, success: false };
+    if (!result.created) return { error: result.error, success: false };
 
-    const { ticket } = result;
-
+    const ticket = result.created;
     const checkout = isSepay
       ? await this.paymentsService.createSepayCheckout(user.id, {
           ticketId: ticket.id,

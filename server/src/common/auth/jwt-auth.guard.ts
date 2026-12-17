@@ -19,8 +19,8 @@ type JwtPayload = { phone: string; role: UserRole; sub: string };
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly jwtService: JwtService,
-    private readonly prisma: PrismaService,
     private readonly reflector: Reflector,
+    private readonly prisma: PrismaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -34,28 +34,30 @@ export class JwtAuthGuard implements CanActivate {
 
     // Route công khai vẫn giải mã token nếu có, để endpoint biết ai đang xem.
     if (token) {
-      const payload = await this.jwtService
-        .verifyAsync<JwtPayload>(token)
-        .catch(() => null);
+      try {
+        const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
+        // Đọc lại từ DB mỗi request: tài khoản bị khoá hoặc hạ quyền phải mất tác dụng ngay,
+        // không đợi token cũ (sống 7 ngày) hết hạn.
+        const current = await this.prisma.user.findUnique({
+          select: { role: true, status: true },
+          where: { id: payload.sub },
+        });
 
-      // Đọc lại từ DB thay vì tin token 7 ngày: tài khoản bị khoá hay bị đổi vai trò có hiệu lực ngay.
-      const account = payload
-        ? await this.prisma.user.findUnique({
-            select: { id: true, phone: true, role: true, status: true },
-            where: { id: payload.sub },
-          })
-        : null;
-
-      if (account?.status === 'ACTIVE') {
-        (request as Request & { user?: AuthUser }).user = {
-          id: account.id,
-          phone: account.phone,
-          role: account.role,
-        };
-      } else if (!isPublic) {
-        throw new UnauthorizedException(
-          account ? 'Tài khoản đang bị khoá' : 'Phiên đăng nhập đã hết hạn',
-        );
+        if (current?.status === 'ACTIVE') {
+          (request as Request & { user?: AuthUser }).user = {
+            id: payload.sub,
+            phone: payload.phone,
+            role: current.role,
+          };
+        } else if (!isPublic) {
+          throw new UnauthorizedException(
+            'Tài khoản đã bị khoá hoặc không còn tồn tại',
+          );
+        }
+      } catch (error) {
+        if (error instanceof UnauthorizedException) throw error;
+        if (!isPublic)
+          throw new UnauthorizedException('Phiên đăng nhập đã hết hạn');
       }
     }
 

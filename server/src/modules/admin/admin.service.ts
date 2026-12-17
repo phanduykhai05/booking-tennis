@@ -200,8 +200,6 @@ export class AdminService {
 
     if (!court) throw new NotFoundException('Không tìm thấy sân');
 
-    // Mật khẩu ngẫu nhiên không ai biết; khách muốn dùng app thì lấy lại qua "Quên mật khẩu".
-    // Đặt bằng SĐT như trước thì ai biết số cũng đăng nhập được.
     const customer =
       (await this.prisma.user.findUnique({
         where: { phone: dto.customerPhone },
@@ -209,11 +207,13 @@ export class AdminService {
       (await this.prisma.user.create({
         data: {
           fullName: dto.customerName,
-          passwordHash: await hash(randomBytes(16).toString('hex'), 10),
+          // Mật khẩu ngẫu nhiên không ai biết; khách tự đặt mật khẩu qua "Quên mật khẩu".
+          passwordHash: await hash(randomBytes(24).toString('hex'), 10),
           phone: dto.customerPhone,
         },
       }));
 
+    // Cùng đường với đặt online: giá theo khung giá, chặn trùng lịch/sự kiện/khoá sân, giờ mở cửa.
     const { bookings } = await this.bookingsService.reserve({
       date: dto.bookingDate,
       note: dto.note,

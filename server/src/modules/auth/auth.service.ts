@@ -8,6 +8,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { compare, hash } from 'bcryptjs';
 import { randomInt } from 'node:crypto';
@@ -23,15 +24,12 @@ import {
 } from './dto/auth.dto';
 
 const resetCodeTtlMinutes = 15;
-/** Nhập sai mã quá số lần này thì mã bị huỷ, phải xin mã mới. */
-const maxResetAttempts = 5;
 /** Khoảng chờ tối thiểu giữa hai lần xin mã của cùng một tài khoản. */
 const resetCooldownMs = 60 * 1000;
 const maxFailedLogins = 5;
 const loginLockMinutes = 15;
-
-const tooManyRequests = (message: string) =>
-  new HttpException(message, HttpStatus.TOO_MANY_REQUESTS);
+const invalidResetMessage =
+  'Mã xác thực không đúng hoặc đã hết hạn. Vui lòng yêu cầu mã mới.';
 
 @Injectable()
 export class AuthService {
@@ -40,6 +38,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    private readonly config: ConfigService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -100,6 +99,7 @@ export class AuthService {
   /**
    * Giữ một lượt thử bằng một câu UPDATE có điều kiện TRƯỚC khi so mật khẩu, nên gửi song song
    * nhiều request cũng chỉ thử được `maxFailedLogins` lần rồi bị khoá `loginLockMinutes` phút.
+   * Đếm theo tài khoản (không theo IP) vì sau Tailscale Funnel không chắc có IP thật của khách.
    */
   private async reserveLoginAttempt(userId: string) {
     const now = new Date();
@@ -127,14 +127,15 @@ export class AuthService {
       where: { id: userId, ...notLocked },
     });
 
-    throw tooManyRequests(
+    throw new HttpException(
       `Đăng nhập sai quá nhiều lần, vui lòng thử lại sau ${loginLockMinutes} phút`,
+      HttpStatus.TOO_MANY_REQUESTS,
     );
   }
 
   /**
-   * Chưa nối SMS/email nên mã chỉ ghi vào log server (`pm2 logs tennishub-api`),
-   * tuyệt đối không trả về response: ai biết SĐT cũng sẽ đọc được mã và chiếm tài khoản.
+   * Môi trường dev chưa nối SMS/email nên trả thẳng mã xác thực về client.
+   * Khi có nhà cung cấp thật, chỉ cần bỏ trường `code` khỏi response.
    */
   async forgotPassword(dto: ForgotPasswordDto) {
     if (!dto.phone && !dto.email) {
@@ -147,21 +148,26 @@ export class AuthService {
       where: dto.phone ? { phone: dto.phone } : { email: dto.email },
     });
 
-    if (!user) throw new NotFoundException('Không tìm thấy tài khoản');
+    const sentTo = dto.phone ?? dto.email ?? '';
+
+    // Không có tài khoản vẫn trả cùng một câu, để không ai dò được số nào đã đăng ký.
+    if (!user) return { expiresInMinutes: resetCodeTtlMinutes, sentTo };
 
     const latest = await this.prisma.passwordReset.findFirst({
       orderBy: { createdAt: 'desc' },
       where: { userId: user.id },
     });
 
+    // Xin mã dồn dập thì im lặng bỏ qua (trả cùng câu, không lộ tài khoản có tồn tại hay không):
+    // mỗi mã chỉ được đoán một lần, nên giới hạn số mã là giới hạn số lần đoán.
     if (latest && Date.now() - latest.createdAt.getTime() < resetCooldownMs) {
-      throw tooManyRequests('Vui lòng đợi 1 phút trước khi xin mã mới');
+      return { expiresInMinutes: resetCodeTtlMinutes, sentTo };
     }
 
     const code = randomInt(100000, 1000000).toString();
     const now = new Date();
 
-    // Chỉ mã mới nhất còn hiệu lực, nên xin mã liên tục không tăng được cơ hội đoán trúng.
+    // Chỉ mã mới nhất còn hiệu lực.
     await this.prisma.$transaction([
       this.prisma.passwordReset.updateMany({
         data: { usedAt: now },
@@ -176,11 +182,16 @@ export class AuthService {
       }),
     ]);
 
-    this.logger.log(`Mã khôi phục cho tài khoản ${user.phone}: ${code}`);
+    // ponytail: chưa có SMS/email, mã chỉ nằm trong log server; nối nhà cung cấp gửi tin rồi bỏ dòng log này.
+    this.logger.log(`Mã khôi phục cho ${sentTo}: ${code}`);
+
+    // Trả mã thẳng về chỉ để thử trên máy dev; production để trống cờ này.
+    const exposeCode = this.config.get<string>('EXPOSE_RESET_CODE') === 'true';
 
     return {
+      ...(exposeCode ? { code } : {}),
       expiresInMinutes: resetCodeTtlMinutes,
-      sentTo: dto.phone ?? dto.email ?? '',
+      sentTo,
     };
   }
 
@@ -189,36 +200,32 @@ export class AuthService {
       where: { OR: [{ phone: dto.account }, { email: dto.account }] },
     });
 
-    if (!user) throw new NotFoundException('Không tìm thấy tài khoản');
+    if (!user) throw new BadRequestException(invalidResetMessage);
 
     const reset = await this.prisma.passwordReset.findFirst({
       orderBy: { createdAt: 'desc' },
       where: { usedAt: null, userId: user.id },
     });
 
-    // Giữ một lượt thử trước khi so mã: gửi song song cũng không vượt quá `maxResetAttempts`.
-    const reserved =
-      reset !== null && reset.expiresAt.getTime() >= Date.now()
-        ? await this.prisma.passwordReset.updateMany({
-            data: { attempts: { increment: 1 } },
-            where: { attempts: { lt: maxResetAttempts }, id: reset.id },
-          })
-        : { count: 0 };
-
-    if (reserved.count === 0 || reset?.code !== dto.code) {
-      throw new BadRequestException('Mã xác thực không đúng hoặc đã hết hạn');
+    if (!reset || reset.expiresAt.getTime() < Date.now()) {
+      throw new BadRequestException(invalidResetMessage);
     }
 
-    await this.prisma.$transaction([
-      this.prisma.passwordReset.update({
-        data: { usedAt: new Date() },
-        where: { id: reset.id },
-      }),
-      this.prisma.user.update({
-        data: { passwordHash: await hash(dto.password, 10) },
-        where: { id: user.id },
-      }),
-    ]);
+    // Đánh dấu đã dùng TRƯỚC khi so mã, bằng một UPDATE có điều kiện: mỗi mã chỉ được đoán đúng
+    // một lần, kể cả khi kẻ tấn công gửi hàng nghìn request song song với các mã khác nhau.
+    const { count } = await this.prisma.passwordReset.updateMany({
+      data: { usedAt: new Date() },
+      where: { id: reset.id, usedAt: null },
+    });
+
+    if (count === 0 || reset.code !== dto.code) {
+      throw new BadRequestException(invalidResetMessage);
+    }
+
+    await this.prisma.user.update({
+      data: { passwordHash: await hash(dto.password, 10) },
+      where: { id: user.id },
+    });
 
     return { success: true };
   }

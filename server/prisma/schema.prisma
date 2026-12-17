@@ -143,8 +143,6 @@ model User {
 
 model PasswordReset {
   id        String    @id @default(cuid())
-  /** Số lần nhập sai mã này; đủ ngưỡng thì mã bị huỷ để không dò được 10^6 khả năng. */
-  attempts  Int       @default(0)
   code      String
   createdAt DateTime  @default(now())
   expiresAt DateTime
@@ -315,11 +313,18 @@ model Payment {
   @@index([userId])
 }
 
-// Mã giao dịch SePay đã xử lý. SePay gửi lại webhook khi phản hồi chậm; khoá chính
-// chặn việc cộng tiền hai lần cho cùng một giao dịch.
+/// Mỗi khoản tiền SePay báo về, kể cả khoản không khớp giao dịch nào (để đối soát tay).
+/// Khoá chính là id giao dịch phía SePay: SePay gửi lại webhook khi timeout, cùng id thì
+/// bị chặn ở khoá chính nên tiền không bị cộng hai lần.
 model SepayTransaction {
-  id        String   @id
-  createdAt DateTime @default(now())
+  id          String   @id
+  amount      Int
+  content     String?
+  createdAt   DateTime @default(now())
+  /// Null khi không khớp được giao dịch nào.
+  paymentId   String?
+
+  @@index([paymentId])
 }
 
 // Sự kiện bán vé hiển thị ở trang chi tiết sân (SOCIAL SÁNG, SOCIAL CHIỀU...).

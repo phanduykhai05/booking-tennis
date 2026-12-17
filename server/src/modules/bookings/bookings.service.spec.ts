@@ -1,6 +1,4 @@
-import { calculatePrice, findClash } from './bookings.service';
-
-const courtName = () => 'Sân 1';
+import { calculatePrice, hasOverlappingSlots } from './bookings.service';
 
 describe('calculatePrice', () => {
   // 200k/giờ mặc định, khung 17:00-21:00 giá 300k/giờ, slot 30 phút.
@@ -17,31 +15,28 @@ describe('calculatePrice', () => {
   });
 });
 
-describe('findClash', () => {
-  const slot = (startMinute: number, endMinute: number) => ({
-    courtId: 'court-1',
+describe('hasOverlappingSlots', () => {
+  const slot = (
+    startMinute: number,
+    endMinute: number,
+    courtId = 'court-1',
+  ) => ({
+    courtId,
     endMinute,
     startMinute,
   });
 
-  it('chặn hai khung chồng nhau trong cùng một request', () => {
-    expect(findClash([slot(420, 480), slot(450, 510)], [], courtName)).toMatch(
-      /trùng/,
-    );
-  });
-
-  it('chặn khung đụng lịch đã có', () => {
-    const busy = [{ ...slot(400, 440), message: 'đã có người đặt' }];
-    expect(findClash([slot(420, 480)], busy, courtName)).toBe(
-      'đã có người đặt',
-    );
+  it('phát hiện hai khung chồng nhau trên cùng một sân', () => {
+    expect(hasOverlappingSlots([slot(420, 480), slot(450, 510)])).toBe(true);
   });
 
   it('cho phép hai khung chạm mép và khung ở sân khác', () => {
-    const busy = [{ ...slot(360, 420), message: 'bận' }];
-    const otherCourt = { ...slot(420, 480), courtId: 'court-2' };
     expect(
-      findClash([slot(420, 480), slot(480, 540), otherCourt], busy, courtName),
-    ).toBeNull();
+      hasOverlappingSlots([
+        slot(420, 480),
+        slot(480, 540),
+        slot(420, 480, 'court-2'),
+      ]),
+    ).toBe(false);
   });
 });
