@@ -7,7 +7,6 @@ import {
   ActivityType,
   BookingSource,
   BookingStatus,
-  CourtBlockKind,
   CourtStatus,
   CourtSurface,
   DiscoverPostType,
@@ -74,11 +73,6 @@ export const courtSurfaceToApi = {
   SYNTHETIC: 'synthetic',
 } as const satisfies Record<CourtSurface, string>;
 
-export const courtBlockKindToApi = {
-  EVENT: 'event',
-  LOCKED: 'locked',
-} as const satisfies Record<CourtBlockKind, string>;
-
 export const userStatusToApi = {
   ACTIVE: 'active',
   INACTIVE: 'inactive',
@@ -117,15 +111,8 @@ export const activityTypeToApi = {
 
 export const bookingStatusFromApi = invert(bookingStatusToApi);
 export const paymentStatusFromApi = invert(paymentStatusToApi);
-export const paymentMethodFromApi = invert(paymentMethodToApi);
 export const courtStatusFromApi = invert(courtStatusToApi);
 export const courtSurfaceFromApi = invert(courtSurfaceToApi);
 export const userStatusFromApi = invert(userStatusToApi);
-export const bookingSourceFromApi = invert(bookingSourceToApi);
-export const ticketStatusFromApi = invert(ticketStatusToApi);
 
-export type ApiBookingStatus = (typeof bookingStatusToApi)[BookingStatus];
-export type ApiPaymentStatus = (typeof paymentStatusToApi)[PaymentStatus];
-export type ApiCourtStatus = (typeof courtStatusToApi)[CourtStatus];
-export type ApiCourtSurface = (typeof courtSurfaceToApi)[CourtSurface];
 export type ApiSlotStatus = 'available' | 'booked' | 'event' | 'locked';

@@ -121,9 +121,12 @@ model User {
   birthYear      Int?
   createdAt      DateTime        @default(now())
   email          String?         @unique
+  /** Số lần đăng nhập sai liên tiếp; đủ ngưỡng thì khoá tạm tới `lockedUntil`. */
+  failedLogins   Int             @default(0)
   fullName       String
   gender         String?
   heightCm       Int?
+  lockedUntil    DateTime?
   note           String?
   passwordHash   String
   phone          String          @unique
@@ -253,6 +256,8 @@ model CourtBlock {
   @@index([courtId, blockDate])
 }
 
+// Ràng buộc chống đặt trùng (`Booking_no_overlap`, EXCLUDE USING gist) nằm trong SQL migration
+// 20261217000000_security_payment_fixes vì Prisma chưa khai báo được loại ràng buộc này.
 model Booking {
   id            String        @id @default(cuid())
   bookingDate   DateTime      @db.Date
@@ -282,6 +287,7 @@ model Booking {
 // Một giao dịch trả cho ĐÚNG một thứ: hoặc lịch đặt sân, hoặc vé sự kiện.
 model Payment {
   id              String        @id @default(cuid())
+  /** Số tiền phải trả. Số đã nhận nằm ở `paidAmount`. */
   amount          Int
   booking         Booking?      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   bookingId       String?

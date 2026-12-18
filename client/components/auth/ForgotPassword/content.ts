@@ -19,6 +19,7 @@ export const forgotPasswordContent = {
   passwordLabel: "Mật khẩu mới",
   passwordPlaceholder: "Ít nhất 6 ký tự",
   resendLabel: "Gửi lại mã",
+  resendWait: (seconds: number) => `Gửi lại mã sau ${seconds}s`,
   resetDescription: "Nhập mã xác thực vừa nhận cùng mật khẩu mới cho tài khoản của bạn.",
   resetErrorMessage: "Không đặt lại được mật khẩu",
   resetSubmit: "Đặt lại mật khẩu",

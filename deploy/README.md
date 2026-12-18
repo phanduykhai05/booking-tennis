@@ -57,11 +57,17 @@ nên nếu deploy hỏng thì app cũ vẫn còn nguyên trong `dist/` cho tới
 
 **Trên server (`remote-deploy.sh`):**
 
-6. Backup `~/apps/tennishub/server/.env` và `pg_dump` DB ra `~/backup-before-deploy.dump`.
-7. Xoá `server/` + `web/` cũ → giải nén → **phục hồi `.env`** → `chmod 600`, và **assert** có `DATABASE_URL` + `JWT_SECRET`.
-8. `pnpm install --frozen-lockfile` → `prisma generate` → `prisma migrate deploy` → `nest build`.
-9. `pm2 delete tennishub-api` (nếu có) rồi `pm2 start dist/main.js ...` → chờ `/api/health` trả 200 → `pm2 save`.
-10. Kiểm tra `/api/health`, `/api/admin/events` (401 = route tồn tại), `/`, `/admin/`, `/bookings`.
+6. `pg_dump` DB ra `~/backup-before-deploy.dump`.
+7. Giải nén vào **`server.new/` + `web.new/`** (bản đang chạy không bị đụng tới) → copy `.env` từ bản đang chạy →
+   `chmod 600`, và **assert** có `DATABASE_URL` + `JWT_SECRET`.
+8. `pnpm install --frozen-lockfile` → `prisma generate` → `nest build` → `prisma migrate deploy`.
+   Bước nào lỗi thì script dừng, site vẫn chạy bản cũ.
+9. Đổi thư mục: bản cũ thành `server.old/` + `web.old/`, bản mới thành `server/` + `web/` → `pm2 delete tennishub-api`
+   rồi `pm2 start dist/main.js ...` → chờ `/api/health` báo `ok`. **Không lên thì tự quay lại bản cũ** và báo lỗi.
+10. Kiểm tra `/api/health`, `/api/admin/events` (401 = route tồn tại), `/`, `/admin/`, `/bookings` → `pm2 save`.
+
+Muốn quay lại bản trước bằng tay: `mv server server.bad && mv server.old server` (tương tự cho `web`),
+rồi `pm2 restart tennishub-api`. Migration đã chạy thì không tự lùi.
 
 Vì sao build **trên server**? `@prisma/client` sinh binary theo platform — build ở Windows rồi copy sang Linux
 là hỏng engine. Bản web thì ngược lại: build ở máy dev để server không cần cả toolchain Expo.
@@ -69,7 +75,7 @@ là hỏng engine. Bản web thì ngược lại: build ở máy dev để serve
 ## ⚠️ Hai điều bắt buộc nhớ
 
 1. **Không bao giờ để `tar` chứa `server/.env`** — secret production (DATABASE_URL, JWT_SECRET,
-   SEPAY_WEBHOOK_API_KEY) chỉ tồn tại trên server. Script đã lo việc backup/phục hồi; nếu tự viết lệnh
+   SEPAY_WEBHOOK_API_KEY) chỉ tồn tại trên server. Script tự copy `.env` sang bản mới; nếu tự viết lệnh
    giải nén thủ công thì phải làm đúng như bước 7 ở trên, nếu không app sẽ mất secret.
 2. **KHÔNG đụng `mocphim-api`.** Đừng chạy `pm2 restart all`, `pm2 delete all` hay `pm2 flush` — chỉ thao tác
    đúng process `tennishub-api`.

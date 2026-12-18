@@ -9,3 +9,6 @@ export const slotStatusColor: Record<SlotStatus, string> = {
 };
 
 export const selectedSlotColor = "#00a651";
+
+/** Ô còn trống nhưng giờ bắt đầu đã qua (chỉ gặp khi xem lưới của hôm nay). */
+export const pastSlotColor = "#eceeed";

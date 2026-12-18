@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsInt,
@@ -41,6 +42,7 @@ export class CreateBookingDto {
   @ApiProperty({ isArray: true, type: BookingSlotDto })
   @IsArray()
   @ArrayMinSize(1, { message: 'Cần chọn ít nhất một khung giờ' })
+  @ArrayMaxSize(10, { message: 'Mỗi lần đặt tối đa 10 khung giờ' })
   @ValidateNested({ each: true })
   @Type(() => BookingSlotDto)
   slots: BookingSlotDto[];

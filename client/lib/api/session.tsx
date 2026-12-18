@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { sessionStorageKey } from "@/lib/api/config";
+import { setUnauthorizedHandler } from "@/lib/api/http";
 import type { ApiProfile, ApiSession } from "@/lib/api/types";
 
 type SessionContextValue = {
@@ -51,6 +52,12 @@ export function SessionProvider({ children }: SessionProviderProps) {
     setSession(null);
     writeStoredSession(null);
   }, []);
+
+  // Token 7 ngày hết hạn thì mọi API trả 401; không đăng xuất thì header vẫn hiện tên người dùng.
+  useEffect(() => {
+    setUnauthorizedHandler(signOut);
+    return () => setUnauthorizedHandler(null);
+  }, [signOut]);
 
   const updateUser = useCallback((user: ApiProfile) => {
     setSession((current) => {

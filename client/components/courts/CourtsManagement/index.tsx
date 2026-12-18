@@ -163,17 +163,22 @@ export default function CourtsManagement() {
         <DataTable columns={columns} emptyText={courtsContent.emptyLabel} rowKey={(court) => court.id} rows={filteredCourts} />
       </AdminTableCard>
 
-      <CourtFormPanel
-        court={editingCourt ?? undefined}
-        isOpen={isPanelOpen}
-        key={editingCourt?.id ?? "create"}
-        onClose={() => {
-          setIsPanelOpen(false);
-          setEditingCourt(null);
-        }}
-        onSave={handleSave}
-        venues={venues}
-      />
+      {/*
+        Chỉ dựng khi mở: form lấy giá trị ban đầu (cơ sở mặc định, tên, giá) lúc dựng. Dựng sẵn từ đầu thì
+        cơ sở mặc định rỗng nếu dữ liệu chưa tải xong (lưu ra lỗi 500), và mở lại "Thêm sân" vẫn còn tên sân vừa tạo.
+      */}
+      {isPanelOpen ? (
+        <CourtFormPanel
+          court={editingCourt ?? undefined}
+          isOpen
+          onClose={() => {
+            setIsPanelOpen(false);
+            setEditingCourt(null);
+          }}
+          onSave={handleSave}
+          venues={venues}
+        />
+      ) : null}
     </div>
   );
 }

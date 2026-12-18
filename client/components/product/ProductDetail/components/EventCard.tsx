@@ -28,7 +28,6 @@ export default function EventCard({ actions, event, isPaid, onPayment }: EventCa
             {isLive ? "🔴 LIVE" : `◷ ${event.status}`}
           </span>
           <span className="rounded border border-[#db69ff] bg-[#fbf0ff] px-1.5 py-0.5 text-[11px] font-bold text-[#8c1ed2]">♧ Xẻ vé</span>
-          <span className="rounded bg-[#ececec] px-1.5 py-0.5 text-[11px] font-bold text-[#636363]">#329</span>
         </div>
 
         <div className="mt-2 flex-row items-start gap-3">

@@ -634,11 +634,7 @@ pnpm dev                    # chạy web ở http://localhost:8081
 
 ## 7. Dữ liệu — không mất khi chuyển máy
 
-Có **hai nguồn tái tạo dữ liệu**, đều đã commit trong repo:
-
-### Cách 1 — Seed (khuyên dùng, không cần công cụ Postgres)
-
-Seed tất định, dựng lại đúng bộ dữ liệu mọi lúc:
+Dữ liệu mẫu dựng lại bằng **seed** (tất định, ra đúng một bộ dữ liệu mọi lúc):
 
 ```bash
 cd server
@@ -647,19 +643,12 @@ pnpm db:seed        # nạp lại dữ liệu mẫu
 pnpm db:reset
 ```
 
-### Cách 2 — Khôi phục nhanh từ bản dump SQL
-
-File [`server/prisma/backup/booking_tenis.sql`](server/prisma/backup/booking_tenis.sql)
-là ảnh chụp đầy đủ (schema + toàn bộ dữ liệu):
-
-```bash
-createdb -U postgres booking_tenis
-psql -U postgres -d booking_tenis -f server/prisma/backup/booking_tenis.sql
-```
-
-Chi tiết thêm ở [`server/README.md`](server/README.md).
+> Repo không còn giữ bản dump SQL: dump chứa họ tên, SĐT, email và hash mật khẩu của người dùng,
+> và seed đã tái tạo được toàn bộ dữ liệu mẫu.
 
 ### Tài khoản demo (mật khẩu chung: `123456`)
+
+> ⚠️ **Chỉ dùng ở máy dev.** Production không được dùng các tài khoản/mật khẩu này — ai đọc repo cũng biết.
 
 | Vai trò | Đăng nhập bằng |
 |---------|----------------|
@@ -769,8 +758,7 @@ booking-tenis/
 │   ├── prisma/
 │   │   ├── schema.prisma       # định nghĩa bảng
 │   │   ├── seed.ts             # dữ liệu mẫu
-│   │   ├── migrations/         # lịch sử migration
-│   │   └── backup/booking_tenis.sql   # bản dump khôi phục nhanh
+│   │   └── migrations/         # lịch sử migration
 │   ├── .env.example            # mẫu cấu hình server
 │   └── README.md               # tài liệu riêng của backend
 │

@@ -55,6 +55,7 @@ export type Booking = {
 };
 
 export type Payment = {
+  /** Số tiền phải trả. */
   amount: number;
   /** null khi giao dịch trả cho vé sự kiện thay vì lịch đặt sân. */
   bookingId: string | null;
@@ -62,6 +63,8 @@ export type Payment = {
   customerId: string;
   id: string;
   method: PaymentMethod;
+  /** Số tiền đã nhận. */
+  paidAmount: number;
   paidAt?: string;
   status: PaymentStatus;
   ticketId: string | null;

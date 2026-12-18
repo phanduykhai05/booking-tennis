@@ -65,13 +65,13 @@ export default function PaymentsManagement() {
     return matchesStatus && matchesText;
   });
 
-  const outstandingAmount = payments.reduce((total, payment) => {
-    const booking = bookingOf(payment);
-
-    return payment.status === "unpaid" || payment.status === "partial"
-      ? total + Math.max((booking?.totalPrice ?? 0) - payment.amount, 0)
-      : total;
-  }, 0);
+  const outstandingAmount = payments.reduce(
+    (total, payment) =>
+      payment.status === "unpaid" || payment.status === "partial"
+        ? total + Math.max(payment.amount - payment.paidAmount, 0)
+        : total,
+    0,
+  );
 
   const columns: Column<Payment>[] = [
     {

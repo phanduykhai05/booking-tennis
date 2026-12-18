@@ -13,6 +13,19 @@ export default {
         "2xl": "25px",
         "3xl": "31px",
       },
+      // Bottom sheet: nền mờ dần, bảng trượt từ đáy màn hình lên (và ngược lại khi đóng).
+      keyframes: {
+        "fade-in": { from: { opacity: "0" }, to: { opacity: "1" } },
+        "fade-out": { from: { opacity: "1" }, to: { opacity: "0" } },
+        "sheet-in": { from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } },
+        "sheet-out": { from: { transform: "translateY(0)" }, to: { transform: "translateY(100%)" } },
+      },
+      animation: {
+        "fade-in": "fade-in 220ms ease-out both",
+        "fade-out": "fade-out 220ms ease-in both",
+        "sheet-in": "sheet-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "sheet-out": "sheet-out 220ms ease-in both",
+      },
       colors: {
         brand: {
           DEFAULT: "#0f9b58",

@@ -23,6 +23,7 @@ import {
 import Screen from "@/components/ui/Screen";
 import { createBooking, createSepayCheckout, getVenueSchedule } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/http";
+import { nowMinuteInAppTimezone, todayInAppTimezone } from "@/lib/date";
 import { useSession } from "@/lib/api/session";
 import type { ApiSepayCheckout } from "@/lib/api/types";
 
@@ -93,6 +94,8 @@ export default function CourtScheduleBooking({ backHref, initialDate, initialSch
     };
   }, [date, loadedDate, venueId]);
 
+  // Tính lại mỗi lần render (đổi ngày, tải lại lưới sau khi đặt) là đủ; server vẫn là bên chốt cuối.
+  const pastUntilMinute = date === todayInAppTimezone() ? nowMinuteInAppTimezone() : -1;
   const timeSlots = useMemo(() => getTimeSlots(schedule.config), [schedule.config]);
   const selectedSlots = useMemo(
     () => getSelectedSlots(selectedKeys, schedule.groups, schedule.priceRules, schedule.config.slotMinutes),
@@ -195,6 +198,7 @@ export default function CourtScheduleBooking({ backHref, initialDate, initialSch
               groups={schedule.groups}
               onScrollRatioChange={setScrollRatio}
               onSlotToggle={toggleSlot}
+              pastUntilMinute={pastUntilMinute}
               ref={gridRef}
               selectedKeys={selectedKeys}
               slotMinutes={schedule.config.slotMinutes}

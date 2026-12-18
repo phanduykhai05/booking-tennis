@@ -20,6 +20,8 @@ type ScheduleGridProps = {
   groups: ScheduleCourtGroup[];
   onScrollRatioChange: (ratio: number) => void;
   onSlotToggle: (courtId: string, startMinute: number) => void;
+  /** Ô có giờ bắt đầu <= giá trị này là đã qua (server từ chối đặt); -1 khi không xem lưới của hôm nay. */
+  pastUntilMinute: number;
   selectedKeys: string[];
   slotMinutes: number;
   timeSlots: number[];
@@ -31,7 +33,7 @@ type ScheduleGridProps = {
  * `scheduleLayout.rowHeight` để các dòng luôn khớp nhau.
  */
 const ScheduleGrid = forwardRef<ScheduleGridHandle, ScheduleGridProps>(function ScheduleGrid(
-  { content, entries, groups, onScrollRatioChange, onSlotToggle, selectedKeys, slotMinutes, timeSlots },
+  { content, entries, groups, onScrollRatioChange, onSlotToggle, pastUntilMinute, selectedKeys, slotMinutes, timeSlots },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -112,12 +114,14 @@ const ScheduleGrid = forwardRef<ScheduleGridHandle, ScheduleGridProps>(function 
                 const entry = findEntry(entries, court.id, startMinute, endMinute);
                 const status = getSlotStatus(entry);
                 const timeRange = `${formatMinutes(startMinute)} - ${formatMinutes(endMinute)}`;
+                const isPast = status === "available" && startMinute <= pastUntilMinute;
 
                 return (
                   <ScheduleSlotCell
+                    isPast={isPast}
                     isSelected={selectedKeys.includes(slotKey(court.id, startMinute))}
                     key={startMinute}
-                    label={`${court.name} ${timeRange}, ${content.slotStatusLabels[status]}`}
+                    label={`${court.name} ${timeRange}, ${isPast ? content.pastLabel : content.slotStatusLabels[status]}`}
                     onSelect={() => onSlotToggle(court.id, startMinute)}
                     status={status}
                   />

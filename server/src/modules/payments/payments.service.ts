@@ -12,12 +12,10 @@ import {
   paymentStatusToApi,
 } from '../../common/api-mapping';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { randomCode } from '../../common/random-code';
 import { Prisma, type Payment } from '../../generated/prisma/client';
 import { CreateSepayCheckoutDto, SepayWebhookDto } from './dto/payment.dto';
 import { SepayConfig } from './sepay.config';
-
-/** Không có ký tự dễ đọc nhầm (0/O, 1/I) vì người dùng có thể gõ tay nội dung chuyển khoản. */
-const contentAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /**
  * Ngân hàng hay chèn thêm tiền tố/hậu tố và bỏ dấu cách trong nội dung chuyển khoản,
@@ -31,15 +29,6 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly sepay: SepayConfig,
   ) {}
-
-  private buildTransferContent() {
-    const suffix = Array.from(
-      { length: 8 },
-      () => contentAlphabet[Math.floor(Math.random() * contentAlphabet.length)],
-    ).join('');
-
-    return `SP${suffix}`;
-  }
 
   /** Cho tầng gọi kiểm tra TRƯỚC khi tạo dữ liệu, tránh để lại vé treo khi SePay chưa bật. */
   get isSepayAvailable() {
@@ -110,6 +99,10 @@ export class PaymentsService {
       throw new ForbiddenException('Bạn không có quyền thanh toán khoản này');
     }
 
+    if (target.status === 'CANCELLED') {
+      throw new ConflictException('Khoản này đã bị huỷ, không thể thanh toán');
+    }
+
     const { totalPrice: amount } = target;
     const subject = dto.bookingId
       ? { bookingId: dto.bookingId }
@@ -142,26 +135,44 @@ export class PaymentsService {
     }
 
     // Còn giao dịch trả thiếu đang mở thì bù nốt phần còn lại chứ không thu lại từ đầu.
-    if (settled?.status === 'PARTIAL') {
+    if (settled?.status === 'PARTIAL' && settled.transferContent) {
       return this.toCheckoutResponse(
         settled,
         this.expiryFrom(settled.createdAt),
       );
     }
 
-    const transferContent = this.buildTransferContent();
-    const payment = await this.prisma.payment.create({
-      data: {
-        amount,
-        bookingId: dto.bookingId ?? null,
-        method: 'SEPAY',
-        status: 'UNPAID',
-        ticketId: dto.ticketId ?? null,
-        transactionCode: `SEPAY${Date.now()}${transferContent.slice(-4)}`,
-        transferContent,
-        userId,
-      },
+    // Dòng chờ thanh toán còn lại (tạo cùng lịch đặt/vé, hoặc QR cũ đã hết hạn) được dùng lại
+    // thay vì thêm dòng mới, để lịch sử và số tiền còn nợ của admin không bị đếm đôi.
+    const pending = await this.prisma.payment.findFirst({
+      orderBy: { createdAt: 'desc' },
+      where: { ...subject, status: { in: ['UNPAID', 'PARTIAL'] } },
     });
+
+    const transferContent = `SP${randomCode(8)}`;
+    const payment = pending
+      ? await this.prisma.payment.update({
+          // createdAt đặt lại vì hạn của mã QR tính từ lúc tạo giao dịch SePay.
+          data: {
+            amount,
+            createdAt: new Date(),
+            method: 'SEPAY',
+            transferContent,
+          },
+          where: { id: pending.id },
+        })
+      : await this.prisma.payment.create({
+          data: {
+            amount,
+            bookingId: dto.bookingId ?? null,
+            method: 'SEPAY',
+            status: 'UNPAID',
+            ticketId: dto.ticketId ?? null,
+            transactionCode: `SEPAY${Date.now()}${transferContent.slice(-4)}`,
+            transferContent,
+            userId,
+          },
+        });
 
     return this.toCheckoutResponse(payment, this.expiryFrom(payment.createdAt));
   }
@@ -270,12 +281,18 @@ export class PaymentsService {
 
         if (payment.bookingId) {
           await tx.booking.update({
-            data: {
-              paymentStatus: isFullyPaid ? 'PAID' : 'PARTIAL',
-              ...(isFullyPaid ? { status: 'CONFIRMED' } : {}),
-            },
+            data: { paymentStatus: isFullyPaid ? 'PAID' : 'PARTIAL' },
             where: { id: payment.bookingId },
           });
+
+          // Chỉ xác nhận lịch đang chờ. Lịch đã huỷ giữ nguyên (chỗ có thể đã nhường người khác);
+          // admin thấy "đã huỷ + đã trả" và hoàn tiền tay.
+          if (justPaid) {
+            await tx.booking.updateMany({
+              data: { status: 'CONFIRMED' },
+              where: { id: payment.bookingId, status: 'PENDING' },
+            });
+          }
         }
 
         if (payment.ticketId && justPaid) {
@@ -328,8 +345,9 @@ export class PaymentsService {
   }
 
   /**
-   * Huỷ các QR quá hạn chưa trả tiền và nhả chỗ đang giữ.
+   * Huỷ các QR vé sự kiện quá hạn chưa trả tiền và nhả chỗ đang giữ.
    * Gọi trước khi đọc chỗ trống để số liệu không bị vé treo làm sai.
+   * QR của lịch đặt sân không bị huỷ ở đây: lần mở QR sau dùng lại chính dòng đó.
    */
   async expireStalePayments() {
     const threshold = new Date(
@@ -341,6 +359,7 @@ export class PaymentsService {
         createdAt: { lt: threshold },
         method: 'SEPAY',
         status: 'UNPAID',
+        ticketId: { not: null },
       },
     });
 

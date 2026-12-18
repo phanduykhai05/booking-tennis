@@ -1,0 +1,2 @@
+# deploy.ps1 gửi nguyên byte của remote-deploy.sh sang bash trên server; CRLF làm bash lỗi.
+*.sh text eol=lf

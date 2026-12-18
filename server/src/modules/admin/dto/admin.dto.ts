@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
@@ -28,6 +29,7 @@ const userStatuses = Object.values(userStatusToApi);
 export class AdminCourtDto {
   @ApiProperty({ example: 'venue-01' })
   @IsString()
+  @IsNotEmpty({ message: 'Cần chọn cơ sở' })
   venueId: string;
 
   @ApiProperty({ example: 'Sân 07' })

@@ -19,10 +19,7 @@ Tài liệu API (Swagger): <http://localhost:4000/api/docs>
 
 ## Sao lưu & khôi phục dữ liệu
 
-Dữ liệu **không mất khi chuyển máy** vì có hai nguồn tái tạo, đều đã commit trong repo:
-
-**Cách 1 — Seed (khuyên dùng, không cần công cụ Postgres):** seed tất định, dựng lại
-đúng bộ dữ liệu mọi lúc.
+Dữ liệu **không mất khi chuyển máy**: seed tất định dựng lại đúng bộ dữ liệu mẫu mọi lúc.
 
 ```bash
 pnpm prisma:generate
@@ -30,21 +27,7 @@ pnpm db:migrate      # hoặc: pnpm db:reset (xoá sạch rồi tạo lại + t�
 pnpm db:seed
 ```
 
-**Cách 2 — Khôi phục nhanh từ bản dump SQL:** file [`prisma/backup/booking_tenis.sql`](prisma/backup/booking_tenis.sql)
-là ảnh chụp đầy đủ (schema + toàn bộ dữ liệu). Nạp trực tiếp bằng `psql`:
-
-```bash
-# Tạo database rỗng nếu chưa có:
-createdb -U postgres booking_tenis
-# Nạp schema + dữ liệu (đã kèm DROP ... IF EXISTS nên chạy lại được nhiều lần):
-psql -U postgres -d booking_tenis -f prisma/backup/booking_tenis.sql
-```
-
-Tạo lại bản dump sau khi đổi dữ liệu:
-
-```bash
-pg_dump "$DATABASE_URL" --clean --if-exists --no-owner --no-privileges -f prisma/backup/booking_tenis.sql
-```
+Repo không giữ bản dump SQL vì dump chứa dữ liệu cá nhân và hash mật khẩu của người dùng.
 
 ## Biến môi trường
 

@@ -22,6 +22,7 @@ import MetricGrid from "@/components/ui/MetricGrid";
 import Touch from "@/components/ui/Pressable";
 import SearchField from "@/components/ui/SearchField";
 import Select from "@/components/ui/Select";
+import Sheet from "@/components/ui/Sheet";
 import { adminEventList, adminEventTickets } from "@/lib/api/admin";
 import { ApiError } from "@/lib/api/http";
 import { useSession } from "@/lib/api/session";
@@ -51,6 +52,10 @@ export default function EventsManagement() {
   const [ticketsFor, setTicketsFor] = useState<VenueEvent | null>(null);
   const [tickets, setTickets] = useState<EventTicket[]>([]);
   const [isLoadingTickets, setLoadingTickets] = useState(false);
+  /** Sự kiện đang chờ xác nhận xoá. Xoá là không hoàn tác được nên luôn hỏi lại, và báo lỗi nếu server từ chối. */
+  const [deletingEvent, setDeletingEvent] = useState<VenueEvent | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const courtNameById = new Map(courts.map((court) => [court.id, court.name]));
   const venueNameById = new Map(venues.map((venue) => [venue.id, venue.name]));
@@ -63,6 +68,23 @@ export default function EventsManagement() {
 
   const totalSold = events.reduce((sum, event) => sum + event.soldCount, 0);
   const totalRevenue = events.reduce((sum, event) => sum + event.soldCount * event.price, 0);
+
+  const confirmDelete = async () => {
+    if (!deletingEvent) return;
+
+    setIsDeleting(true);
+    setDeleteError("");
+
+    try {
+      await deleteEvent(deletingEvent.id);
+      reloadEvents();
+      setDeletingEvent(null);
+    } catch (error) {
+      setDeleteError(error instanceof ApiError ? error.message : eventsContent.deleteFailed);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   const handleSave = async (payload: EventPayload) => {
     setSaveError("");
@@ -176,7 +198,10 @@ export default function EventsManagement() {
             accessibilityLabel={`${eventsContent.deleteLabel} ${event.title}`}
             className="h-9 w-9 items-center justify-center rounded-md border border-rose-200"
             disabled={event.ticketCount > 0}
-            onPress={() => void deleteEvent(event.id).then(reloadEvents)}
+            onPress={() => {
+              setDeleteError("");
+              setDeletingEvent(event);
+            }}
           >
             <Trash2 color={event.ticketCount > 0 ? "#cbd5e1" : "#e11d48"} size={16} />
           </Touch>
@@ -314,6 +339,25 @@ export default function EventsManagement() {
         onSave={(payload) => void handleSave(payload)}
         venues={venues}
       />
+
+      <Sheet
+        closeLabel={eventsContent.keepLabel}
+        footer={
+          <div className="gap-2">
+            <Button fullWidth isLoading={isDeleting} label={eventsContent.deleteLabel} onPress={() => void confirmDelete()} tone="danger" />
+            <Button fullWidth label={eventsContent.keepLabel} onPress={() => setDeletingEvent(null)} tone="outline" />
+          </div>
+        }
+        isOpen={deletingEvent !== null}
+        onClose={() => setDeletingEvent(null)}
+        title={`${eventsContent.deleteLabel}?`}
+      >
+        <div className="gap-2">
+          <span className="text-[14px] font-semibold text-slate-900">{deletingEvent?.title}</span>
+          <span className="text-[14px] text-slate-600">{eventsContent.deleteConfirm}</span>
+          <ErrorMessage text={deleteError} />
+        </div>
+      </Sheet>
 
       <Drawer
         isOpen={ticketsFor !== null}

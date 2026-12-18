@@ -15,6 +15,12 @@ export function todayInAppTimezone(): string {
   return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}`;
 }
 
+/** Số phút đã trôi qua trong ngày hôm nay theo giờ Việt Nam (0-1439), cùng cách tính với todayInAppTimezone. */
+export function nowMinuteInAppTimezone(): number {
+  const now = new Date(Date.now() + appTimezoneOffsetMs);
+  return now.getUTCHours() * 60 + now.getUTCMinutes();
+}
+
 /** Cộng thêm số ngày vào chuỗi "YYYY-MM-DD". */
 export function shiftDate(value: string, days: number): string {
   const date = new Date(`${value}T00:00:00.000Z`);

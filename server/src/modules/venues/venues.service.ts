@@ -7,15 +7,17 @@ import {
   venueBadgeToneToApi,
 } from '../../common/api-mapping';
 import {
+  appTimezoneOffsetMinutes,
   formatMinutes,
+  hasEnded,
   todayInAppTimezone,
   toDateString,
   toDbDate,
+  weekdayLabels,
 } from '../../common/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import type { Venue } from '../../generated/prisma/client';
 
-const weekdayLabels = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const earthRadiusMeters = 6371000;
 
 const toRadians = (value: number) => (value * Math.PI) / 180;
@@ -160,7 +162,28 @@ export class VenuesService {
 
     if (!venue) throw new NotFoundException('Không tìm thấy sân');
 
+    // Truy vấn chỉ lọc theo ngày; sự kiện hôm nay đã kết thúc trước giờ hiện tại thì bỏ nốt ở đây.
+    const events = venue.events.filter(
+      (event) => !hasEnded(toDateString(event.eventDate), event.endMinute),
+    );
+
+    // Vé chờ trả cũng giữ chỗ, nên số còn lại phải trừ cả chúng — giống lúc mua vé.
+    const held = await this.prisma.eventTicket.groupBy({
+      _sum: { quantity: true },
+      by: ['eventId'],
+      where: {
+        eventId: { in: events.map((event) => event.id) },
+        status: 'PENDING',
+      },
+    });
+    const heldByEvent = new Map(
+      held.map((row) => [row.eventId, row._sum.quantity ?? 0]),
+    );
+
     const now = Date.now();
+    // eventDate là nửa đêm UTC, còn phút trong ngày tính theo giờ Việt Nam.
+    const toInstant = (date: Date, minute: number) =>
+      new Date(date.getTime() + (minute - appTimezoneOffsetMinutes) * 60000);
 
     return {
       address: venue.address,
@@ -171,17 +194,15 @@ export class VenuesService {
       })),
       cover: venue.coverKey,
       directionsHref: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venue.address)}`,
-      events: venue.events.map((event) => {
-        const startsAt = new Date(
-          event.eventDate.getTime() + event.startMinute * 60000,
-        );
-        const endsAt = new Date(
-          event.eventDate.getTime() + event.endMinute * 60000,
-        );
+      events: events.map((event) => {
+        const startsAt = toInstant(event.eventDate, event.startMinute);
+        const endsAt = toInstant(event.eventDate, event.endMinute);
         const isLive = now >= startsAt.getTime() && now < endsAt.getTime();
+        const remaining =
+          event.capacity - event.soldCount - (heldByEvent.get(event.id) ?? 0);
 
         return {
-          available: `${Math.max(event.capacity - event.soldCount, 0)}/${event.capacity}`,
+          available: `${Math.max(remaining, 0)}/${event.capacity}`,
           court: event.courtLabel,
           date: formatEventDate(event.eventDate),
           endsAt: endsAt.toISOString(),
